@@ -33,7 +33,7 @@ export default function Chat() {
   })
   const d = q.data
   return (
-    <div className="card grid h-[calc(100dvh-68px-2rem)] min-h-96 overflow-hidden sm:h-[calc(100dvh-68px-3rem)] lg:grid-cols-[21rem_1fr]">
+    <div className="card grid h-[calc(100dvh-68px-2rem-var(--dock))] min-h-96 overflow-hidden sm:h-[calc(100dvh-68px-3rem-var(--dock))] lg:grid-cols-[21rem_1fr]">
       <section aria-label="Daftar chat" data-tour="chat-list" className={cx('flex min-h-0 min-w-0 flex-col lg:border-r', !!s.id && 'max-lg:hidden')}>
         <div className="grid gap-3 p-4 pb-3">
           <h1 className="text-[19px]">Chat</h1>

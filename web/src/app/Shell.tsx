@@ -1,29 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
-import { CircleQuestionMark, FileUp, Home, LayoutTemplate, LogOut, Menu, MessageCircle, MessagesSquare, Moon, Sun, UserCog, Users } from 'lucide-react'
-import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react'
+import { CircleQuestionMark, LogOut, Moon, Sun } from 'lucide-react'
+import { lazy, type ReactNode, Suspense, useState } from 'react'
 import { api } from '@/api/client'
 import { useMe } from '@/api/me'
 import type { Now } from '@/api/types/Now'
 import { angka } from '@/lib/format'
 import { cx, Skeleton } from '@/ui'
 import { useNews } from '@/lib/live'
+import { Dock } from './Dock'
 import { Find } from './Find'
+import { type Badges, MENU } from './menu'
 import type { TourMode } from './Tour'
 
 const Tour = lazy(() => import('./Tour'))
 
 export const nowQuery = { queryKey: ['home', 'now'], queryFn: ({ signal }: { signal: AbortSignal }) => api.get<Now>('/home/now', undefined, signal) }
-
-const MENU = [
-  { to: '/', label: 'Beranda', icon: Home },
-  { to: '/impor', label: 'Impor data customer', icon: FileUp },
-  { to: '/customer', label: 'Customer', icon: Users },
-  { to: '/whatsapp', label: 'Otomasi WhatsApp', icon: MessageCircle },
-  { to: '/chat', label: 'Chat', icon: MessagesSquare },
-  { to: '/template', label: 'Template', icon: LayoutTemplate },
-  { to: '/pengguna', label: 'Pengguna', icon: UserCog, admin: true },
-]
 
 function useTheme() {
   const [dark, setDark] = useState(() => document.documentElement.classList.contains('dark'))
@@ -54,22 +46,25 @@ export function Shell() {
       client.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' })
     },
   })
-  const badge: Record<string, [number, string] | undefined> = { '/whatsapp': [n?.wa.failed ?? 0, 'pesan gagal'], '/chat': [n?.chat_waiting ?? 0, 'chat perlu dibalas'] }
-  const [menu, setMenu] = useState(false)
+  const badge: Badges = { '/whatsapp': [n?.wa.failed ?? 0, 'pesan gagal'], '/chat': [n?.chat_waiting ?? 0, 'chat perlu dibalas'] }
   const [tour, setTour] = useState<TourMode>(me.toured ? undefined : 'hello')
-  const href = useRouterState({ select: (x) => x.location.href })
-  // Pindah halaman atau Esc menutup menu di HP.
-  useEffect(() => setMenu(false), [href])
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(false)
-    document.addEventListener('keydown', esc)
-    return () => document.removeEventListener('keydown', esc)
-  }, [])
+  // Percakapan yang terbuka memakai layar penuh di HP, seperti di WhatsApp. Kembali lewat panah di atasnya.
+  const reading = useRouterState({ select: (x) => x.location.pathname === '/chat' && !!(x.location.search as { id?: number }).id })
   const status = !n ? '' : n.wa_paused ? 'Pengiriman berhenti' : n.wa_enabled ? 'Pengiriman menyala' : 'Pengiriman mati'
+  const sending = n && (
+    <Link to="/whatsapp" className="block rounded-xl bg-linear-to-br from-(--bar-from) to-(--bar-to) p-4 text-white">
+      <span className="flex items-center gap-2 font-semibold">
+        <i className={cx('size-2 rounded-full', n.wa_enabled ? 'bg-[#8df0b8]' : 'bg-white/50')} />
+        {status}
+      </span>
+      <span className="num mt-0.5 block text-[13px] text-white/90">
+        {angka(n.wa.today)} terkirim hari ini, {angka(n.wa.scheduled)} menunggu
+      </span>
+    </Link>
+  )
   return (
-    <div className="min-h-dvh">
-      {menu && <div className="fixed inset-0 z-40 bg-[#081e2e]/50 lg:hidden" onClick={() => setMenu(false)} />}
-      <aside className={cx('fixed inset-y-0 left-0 z-50 flex w-62 flex-col border-r bg-card transition-transform duration-150 lg:visible lg:translate-x-0', menu ? 'visible' : 'invisible -translate-x-full')}>
+    <div className={cx('min-h-dvh', !reading && 'with-dock')}>
+      <aside className="fixed inset-y-0 left-0 z-50 hidden w-62 flex-col border-r bg-card lg:flex">
         <Link to="/" className="flex h-[68px] shrink-0 items-center gap-2 px-5" aria-label="CRM Clorismen, ke beranda">
           <img src="/logo.png" alt="" className="h-9 w-auto dark:hidden" />
           <img src="/logo-putih.png" alt="" className="hidden h-9 w-auto dark:block" />
@@ -88,17 +83,7 @@ export function Shell() {
             </Link>
           ))}
         </nav>
-        {n && (
-          <Link to="/whatsapp" className="mx-3 mb-3 block rounded-xl bg-linear-to-br from-(--bar-from) to-(--bar-to) p-4 text-white">
-            <span className="flex items-center gap-2 font-semibold">
-              <i className={cx('size-2 rounded-full', n.wa_enabled ? 'bg-[#8df0b8]' : 'bg-white/50')} />
-              {status}
-            </span>
-            <span className="num mt-0.5 block text-[13px] text-white/90">
-              {angka(n.wa.today)} terkirim hari ini, {angka(n.wa.scheduled)} menunggu
-            </span>
-          </Link>
-        )}
+        {sending && <div className="mx-3 mb-3">{sending}</div>}
         <div className="flex items-center gap-1 border-t p-3">
           <Link to="/profil" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg p-1.5 hover:bg-(--softer)" activeProps={{ className: 'bg-soft' }}>
             <span className="grid size-8 shrink-0 place-items-center rounded-full bg-soft text-[13px] font-bold text-brand-ink">{me.name.slice(0, 1).toUpperCase()}</span>
@@ -112,28 +97,30 @@ export function Shell() {
 
       <div className="lg:pl-62">
         <header className="sticky top-0 z-30 flex h-[68px] items-center gap-2 border-b bg-card px-3 sm:gap-3 sm:px-6">
-          <button type="button" onClick={() => setMenu(true)} aria-label="Buka menu" data-tour="menu-button" className="grid size-10 shrink-0 place-items-center rounded-lg text-ink hover:bg-soft lg:hidden">
-            <Menu size={22} />
-          </button>
+          <Link to="/" aria-label="CRM Clorismen, ke beranda" className="mr-1 shrink-0 lg:hidden">
+            <img src="/logo.png" alt="" className="h-8 w-auto dark:hidden" />
+            <img src="/logo-putih.png" alt="" className="hidden h-8 w-auto dark:block" />
+          </Link>
           <div className="flex min-w-0 max-w-2xl flex-1" data-tour="find">
             <Find />
           </div>
-          <button type="button" onClick={() => setTour('help')} aria-label="Panduan" title="Panduan" data-tour="help" className="grid size-10 shrink-0 place-items-center rounded-lg text-muted hover:bg-soft hover:text-ink sm:ml-auto">
+          <button type="button" onClick={() => setTour('help')} aria-label="Panduan" title="Panduan" data-tour="help" className="hidden size-10 shrink-0 place-items-center rounded-lg text-muted hover:bg-soft hover:text-ink sm:ml-auto sm:grid">
             <CircleQuestionMark size={20} />
           </button>
-          <button type="button" onClick={toggle} aria-label={dark ? 'Pakai tampilan terang' : 'Pakai tampilan gelap'} className="-ml-1 grid size-10 shrink-0 place-items-center rounded-lg text-muted hover:bg-soft hover:text-ink sm:-ml-2">
+          <button type="button" onClick={toggle} aria-label={dark ? 'Pakai tampilan terang' : 'Pakai tampilan gelap'} className="-ml-2 hidden size-10 shrink-0 place-items-center rounded-lg text-muted hover:bg-soft hover:text-ink sm:grid">
             {dark ? <Sun size={20} /> : <Moon size={20} />}
           </button>
           <Link to="/impor" className="btn btn-main h-11 px-5 max-md:hidden">
             Impor data customer
           </Link>
         </header>
-        <main className="mx-auto max-w-[1360px] p-4 sm:p-6">
+        <main className="mx-auto max-w-[1360px] p-4 pb-[calc(1rem+var(--dock))] sm:p-6 sm:pb-[calc(1.5rem+var(--dock))]">
           <Suspense fallback={<Skeleton />}>
             <Outlet />
           </Suspense>
         </main>
       </div>
+      {!reading && <Dock badge={badge} status={sending} dark={dark} toggleTheme={toggle} help={() => setTour('help')} logout={() => logout.mutate()} />}
       {tour && (
         <Suspense>
           <Tour mode={tour} setMode={setTour} />

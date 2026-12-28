@@ -55,6 +55,8 @@
   --bad-soft: #fdeaed;
   --plain-soft: #edf2f6;
   --shadow: 0 1px 2px rgb(15 50 80 / 0.05);
+  /* Tinggi menu bawah; 0 bila tidak tampil. */
+  --dock: 0px;
 }
 .dark {
   --bg: #071521;
@@ -153,6 +155,14 @@
   .side-link svg { flex-shrink: 0; }
   .side-link:hover { background: var(--softer); color: var(--ink); }
   .side-link.active { background: var(--soft); color: var(--brand-ink); font-weight: 600; }
+  /* Menu bawah di HP dan tablet. */
+  .with-dock { --dock: calc(68px + env(safe-area-inset-bottom)); }
+  .dock-tab { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 0.2rem; padding-bottom: 0.65rem; font-size: 11.5px; font-weight: 600; color: var(--muted); -webkit-tap-highlight-color: transparent; }
+  .dock-tab.active { color: var(--brand-ink); font-weight: 700; }
+  .sheet[open] { animation: naik 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .sheet-item { display: flex; width: 100%; flex-direction: column; align-items: center; gap: 0.45rem; border-radius: 12px; padding: 0.6rem 0.25rem; font-size: 13px; font-weight: 500; }
+  .sheet-item:active, .sheet-item.active { background: var(--softer); }
+  .sheet-item.active { color: var(--brand-ink); font-weight: 600; }
   /* Kotak ikon seperti "Kategori pilihan" di website. */
   .tile { display: grid; place-items: center; flex-shrink: 0; width: 46px; height: 46px; border-radius: 14px; background: linear-gradient(160deg, var(--softer), var(--soft)); color: var(--brand); }
 
@@ -160,4 +170,6 @@
   dialog::backdrop { background: rgb(8 30 46 / 0.5); }
 }
 @keyframes redup { to { opacity: 0.45; } }
+@keyframes naik { from { transform: translateY(100%); } }
+@media (min-width: 64rem) { .with-dock { --dock: 0px; } }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }

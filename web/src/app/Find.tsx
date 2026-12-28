@@ -163,7 +163,7 @@ export function Find() {
         autoComplete="off"
         spellCheck={false}
         enterKeyHint="search"
-        className="min-w-0 flex-1 bg-transparent px-3 outline-none placeholder:text-muted"
+        className="min-w-0 flex-1 bg-transparent px-3 text-ellipsis outline-none placeholder:text-muted"
         value={text}
         onFocus={() => setOpen(true)}
         onChange={(e) => {

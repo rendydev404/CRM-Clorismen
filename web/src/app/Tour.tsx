@@ -16,7 +16,7 @@ type Text = { title: string; text: string }
 type Step = Text & { path: string; at: string[]; open?: string; admin?: boolean; other?: Record<string, Text> }
 
 const STEPS: Step[] = [
-  { path: '/', at: ['menu', 'menu-button'], title: 'Semua fitur ada di menu', text: 'Pindah halaman dari sini. Angka merah menandai yang perlu Anda lihat, misalnya chat yang belum dibalas.', other: { 'menu-button': { title: 'Semua fitur ada di menu', text: 'Tekan tombol ini untuk pindah halaman. Angka merah di menu menandai yang perlu Anda lihat, misalnya chat yang belum dibalas.' } } },
+  { path: '/', at: ['menu', 'dock'], title: 'Semua fitur ada di menu', text: 'Pindah halaman dari sini. Angka merah menandai yang perlu Anda lihat, misalnya chat yang belum dibalas.', other: { dock: { title: 'Semua fitur ada di menu bawah', text: 'Pindah halaman dari sini, dan sisanya ada di Lainnya. Angka merah menandai yang perlu Anda lihat, misalnya chat yang belum dibalas.' } } },
   { path: '/', at: ['home', 'home-start'], title: 'Ringkasan di Beranda', text: 'Jumlah customer serta pesan yang menunggu, terkirim, dan gagal. Klik angkanya untuk melihat rinciannya.', other: { 'home-start': { title: 'Mulai dari tiga langkah ini', text: 'Setelah data pertama masuk, halaman ini berganti menjadi ringkasan belanja customer dan pesan WhatsApp.' } } },
   { path: '/', at: ['find'], title: 'Cari dari halaman mana pun', text: 'Ketik nama, nomor HP, nomor pesanan, atau resi. Hasilnya langsung muncul, tanpa menekan Enter.' },
   { path: '/impor', at: ['erp', 'import'], title: 'Data customer masuk sendiri', text: 'Pesanan dari ERP disalin tiap menit, jadi customer baru langsung tercatat tanpa diunggah.', other: { import: { title: 'Masukkan data customer', text: 'Unggah berkas pesanan dari toko, CSV atau Excel. Kolomnya dikenali otomatis, dan Anda memeriksa hasilnya sebelum disimpan.' } } },
@@ -30,7 +30,7 @@ const STEPS: Step[] = [
   { path: '/chat', at: ['chat-thread', 'chat-room', 'chat-list'], open: 'chat-list', title: 'Balas sendiri, atau ambil alih', text: 'Buka satu chat untuk membaca riwayat dan membalas. AI berhenti 1 jam setelah Anda membalas, atau 24 jam bila Anda menekan Ambil alih.' },
   { path: '/template', at: ['template', 'template-empty'], title: 'Template yang disetujui Meta', text: 'Pesan otomatis hanya bisa memakai teks yang sudah disetujui Meta. Admin bisa menambah, mengubah, dan menghapusnya.' },
   { path: '/pengguna', at: ['users'], admin: true, title: 'Tambahkan tim Anda', text: 'CS bisa mengimpor data, melihat customer, dan membalas chat. Admin juga mengatur template, pengiriman, dan akun.' },
-  { path: '/', at: ['help'], title: 'Panduan ini selalu ada di sini', text: 'Tekan tombol ini kapan saja untuk mengulang tur, atau hanya untuk halaman yang sedang dibuka.' },
+  { path: '/', at: ['help', 'more'], title: 'Panduan ini selalu ada di sini', text: 'Tekan tombol ini kapan saja untuk mengulang tur, atau hanya untuk halaman yang sedang dibuka.', other: { more: { title: 'Panduan ini selalu ada di sini', text: 'Tekan Lainnya, lalu Panduan, kapan saja untuk mengulang tur, atau hanya untuk halaman yang sedang dibuka.' } } },
 ]
 
 export type TourMode = 'hello' | 'help' | 'all' | 'page' | undefined
