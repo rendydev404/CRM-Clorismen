@@ -189,7 +189,7 @@ async fn with_meta(pool: PgPool) -> (Uji, Seen) {
 #[sqlx::test]
 async fn login_sesi_dan_hak_akses(pool: PgPool) {
     let u = Uji::new(pool, Config::for_test()).await;
-    for path in ["/home/now", "/home/growth", "/customers", "/customers/1", "/imports", "/wa", "/users", "/chats", "/chats/1", "/erp"] {
+    for path in ["/home/now", "/home/growth", "/customers", "/customers/1", "/imports", "/wa", "/users", "/chats", "/chats/1", "/erp", "/search?q=bu"] {
         assert_eq!(send(&u.app, "GET", path, "", None).await.0, StatusCode::UNAUTHORIZED, "{path}");
     }
     // Tur panduan ditawarkan sampai dilihat, per akun.
@@ -783,4 +783,27 @@ async fn status_tiap_pesan_chat(pool: PgPool) {
     let rows = u.get("/chats").await["rows"].clone();
     let last = |n: &str| rows.as_array().unwrap().iter().find(|r| r["name"] == n).unwrap()["last_status"].clone();
     assert_eq!((last("Budi"), last("Ani")), (json!("read"), Value::Null));
+}
+
+#[sqlx::test]
+async fn pencarian_cepat(pool: PgPool) {
+    let u = Uji::new(pool, Config::for_test()).await;
+    u.import("shopee.csv", &shopee(), false).await;
+    sqlx::query("insert into chats (phone_key, phone, name, remote_id, snippet, last_by, last_at) values ('85700001111', '6285700001111', 'Budiman', 1, 'halo', 'customer', now()), ('81234567890', '6281234567890', 'Budi WA', 2, 'x', 'customer', now())").execute(&u.st.db).await.unwrap();
+    sqlx::query("update orders set tracking = 'JX778899' where order_no = 'S3'").execute(&u.st.db).await.unwrap();
+    let names = |v: &Value, k: &str| v[k].as_array().unwrap().iter().map(|r| r["name"].as_str().or(r["order_no"].as_str()).unwrap().to_string()).collect::<Vec<_>>();
+    // Nama: customer dan chat yang orangnya belum ada di data. Yang sudah ada tidak muncul dua kali.
+    let r = u.get("/search?q=bud").await;
+    assert_eq!((names(&r, "customers"), names(&r, "orders"), names(&r, "chats")), (vec!["Budi S".to_string()], vec![], vec!["Budiman".to_string()]));
+    let b = &r["customers"][0];
+    assert_eq!((b["orders_count"].as_i64(), b["total_spent"].as_i64(), b["days"].as_i64(), b["last_summary"].as_str()), (Some(2), Some(249_000), Some(3), Some("SC Serum")));
+    for (q, customers, orders) in [("0812-3456", 1, 0), ("62812", 2, 0), ("S3", 0, 0), ("jx7788", 0, 1), ("%25%25", 0, 0), ("b", 0, 0), ("zzz", 0, 0)] {
+        let r = u.get(&format!("/search?q={q}")).await;
+        assert_eq!((r["customers"].as_array().unwrap().len(), r["orders"].as_array().unwrap().len()), (customers, orders), "{q}");
+    }
+    // Nama yang diawali ketikan didahulukan, dan hasil yang lebih banyak diberi tahu.
+    sqlx::query("insert into customers (phone_key, name, phone, channel) select '8990000' || i, 'Pak Tono ' || i, '08990000' || i, 'retail' from generate_series(100, 110) i").execute(&u.st.db).await.unwrap();
+    sqlx::query("insert into customers (phone_key, name, phone, channel) values ('8980000001', 'Tono', '08980000001', 'retail')").execute(&u.st.db).await.unwrap();
+    let r = u.get("/search?q=tono").await;
+    assert_eq!((r["customers"][0]["name"].as_str(), r["customers"].as_array().unwrap().len(), r["more"].as_bool()), (Some("Tono"), 6, Some(true)));
 }

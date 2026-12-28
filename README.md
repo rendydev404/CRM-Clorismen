@@ -57,6 +57,7 @@ $env:DATABASE_URL = "postgres://postgres@127.0.0.1:55442/crm_clorismen"; cargo t
 | `src/rules.rs`, `src/erp.rs` | Pemilihan pesan otomatis, pesanan dari ERP |
 | `src/chat.rs`, `src/chatgercep.rs` | Layar Chat dan sambungan ke ChatGerCep |
 | `src/outbox.rs` | Tanda terkirim, sampai, dan dibaca dari SendWia |
+| `src/search.rs` | Pencarian langsung di kotak atas: customer, pesanan, dan chat |
 | `src/customers.rs`, `src/home.rs` | Pelanggan dan Beranda |
 | `migrations` | Skema database, dipasang server saat menyala |
 | `web/src` | Tampilan React |

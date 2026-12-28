@@ -12,6 +12,7 @@ pub mod outbox;
 pub mod period;
 pub mod phone;
 pub mod rules;
+pub mod search;
 pub mod sendwia;
 pub mod state;
 pub mod templates;
@@ -32,7 +33,7 @@ async fn health(State(st): State<AppState>) -> Result<&'static str, StatusCode> 
 pub fn app(st: AppState) -> Router {
     let set = |name, value| SetResponseHeaderLayer::if_not_present(name, HeaderValue::from_static(value));
     let api = Router::new()
-        .merge(auth::router()).merge(home::router()).merge(customers::router()).merge(imports::router()).merge(wa::router()).merge(templates::router()).merge(chat::router()).merge(rules::router()).merge(erp::router())
+        .merge(auth::router()).merge(home::router()).merge(customers::router()).merge(imports::router()).merge(wa::router()).merge(templates::router()).merge(chat::router()).merge(rules::router()).merge(erp::router()).merge(search::router())
         .fallback(|| async { error::AppError::NotFound })
         .layer(middleware::from_fn(auth::same_site))
         .layer(DefaultBodyLimit::max(2 << 20))

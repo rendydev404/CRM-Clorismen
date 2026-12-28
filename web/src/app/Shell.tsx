@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
-import { CircleQuestionMark, FileUp, Home, LayoutTemplate, LogOut, Menu, MessageCircle, MessagesSquare, Moon, Search, Sun, UserCog, Users } from 'lucide-react'
+import { Link, Outlet, useRouterState } from '@tanstack/react-router'
+import { CircleQuestionMark, FileUp, Home, LayoutTemplate, LogOut, Menu, MessageCircle, MessagesSquare, Moon, Sun, UserCog, Users } from 'lucide-react'
 import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react'
 import { api } from '@/api/client'
 import { useMe } from '@/api/me'
 import type { Now } from '@/api/types/Now'
 import { angka } from '@/lib/format'
 import { cx, Skeleton } from '@/ui'
+import { Find } from './Find'
 import type { TourMode } from './Tour'
 
 const Tour = lazy(() => import('./Tour'))
@@ -35,31 +36,6 @@ function useTheme() {
       setDark(!dark)
     },
   ] as const
-}
-
-/** Kotak cari customer di header, sama letaknya dengan kotak cari di website. */
-function Find() {
-  const navigate = useNavigate()
-  const loc = useRouterState({ select: (s) => s.location })
-  const q = loc.pathname === '/customer' ? ((loc.search as { q?: string }).q ?? '') : ''
-  const [text, setText] = useState(q)
-  useEffect(() => setText(q), [q])
-  return (
-    <form
-      role="search"
-      className="flex h-11 min-w-0 flex-1 rounded-lg border border-(--field) bg-card focus-within:border-brand"
-      onSubmit={(e) => {
-        e.preventDefault()
-        navigate({ to: '/customer', search: { q: text.trim() || undefined } })
-      }}
-    >
-      <Search size={18} className="my-auto ml-3.5 shrink-0 text-muted" />
-      <input type="search" aria-label="Cari customer" placeholder="Cari nama atau nomor HP customer" className="min-w-0 flex-1 bg-transparent px-3 outline-none placeholder:text-muted" value={text} onChange={(e) => setText(e.target.value)} />
-      <button type="submit" className="-my-px -mr-px rounded-r-lg bg-brand px-5 font-semibold text-(--on-brand) hover:bg-(--brand-hover) sm:px-7">
-        Cari
-      </button>
-    </form>
-  )
 }
 
 export function Shell() {
