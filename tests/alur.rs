@@ -1,0 +1,503 @@
+//! Uji lewat HTTP terhadap PostgreSQL sungguhan. SendWia diganti server tiruan, jadi tidak ada pesan yang benar-benar keluar.
+use axum::{Json, Router, body::Body, extract::{Path, State}, http::{Request, StatusCode, header}, response::IntoResponse, routing::{get, post}};
+use crm::{app, auth, config::{Config, SendWia}, state::AppState, wa};
+use hmac::{Hmac, KeyInit, Mac};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use std::sync::{Arc, Mutex};
+use tower::ServiceExt;
+
+struct Uji {
+    st: AppState,
+    app: Router,
+    cookie: String,
+}
+
+async fn send(app: &Router, method: &str, path: &str, cookie: &str, body: Option<Value>) -> (StatusCode, Value, Option<String>) {
+    let mut r = Request::builder().method(method).uri(format!("/api{path}")).header(header::COOKIE, cookie).header("x-crm", "1");
+    if body.is_some() {
+        r = r.header(header::CONTENT_TYPE, "application/json");
+    }
+    let res = app.clone().oneshot(r.body(body.map_or(Body::empty(), |b| Body::from(b.to_string()))).unwrap()).await.unwrap();
+    let set = res.headers().get(header::SET_COOKIE).map(|c| c.to_str().unwrap().split(';').next().unwrap().to_string());
+    let status = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), 50 << 20).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null), set)
+}
+
+impl Uji {
+    async fn new(pool: PgPool, cfg: Config) -> Self {
+        let st = AppState::for_test(pool, cfg).await;
+        for (email, role) in [("admin@uji.test", "admin"), ("cs@uji.test", "cs")] {
+            auth::insert_user(&st.db, auth::UserInput { name: role.into(), email: email.into(), role: role.into(), active: true, password: "kata-sandi-uji".into() }).await.unwrap();
+        }
+        let app = app(st.clone());
+        let mut u = Uji { st, app, cookie: String::new() };
+        u.cookie = u.login("admin@uji.test").await;
+        u
+    }
+    /// Server lain di atas database yang sama; penggunanya sudah ada.
+    async fn login_only(pool: PgPool, cfg: Config) -> Self {
+        let st = AppState::for_test(pool, cfg).await;
+        let app = app(st.clone());
+        let mut u = Uji { st, app, cookie: String::new() };
+        u.cookie = u.login("admin@uji.test").await;
+        u
+    }
+    async fn login(&self, email: &str) -> String {
+        let (s, _, c) = send(&self.app, "POST", "/auth/login", "", Some(json!({"email": email, "password": "kata-sandi-uji"}))).await;
+        assert_eq!(s, StatusCode::OK);
+        c.unwrap()
+    }
+    async fn get(&self, path: &str) -> Value {
+        let (s, v, _) = send(&self.app, "GET", path, &self.cookie, None).await;
+        assert_eq!(s, StatusCode::OK, "{path}: {v}");
+        v
+    }
+    async fn call(&self, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
+        let (s, v, _) = send(&self.app, method, path, &self.cookie, Some(body)).await;
+        (s, v)
+    }
+    async fn upload(&self, name: &str, bytes: &[u8]) -> (StatusCode, Value) {
+        let mut b = format!("--X\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\r\n").into_bytes();
+        b.extend_from_slice(bytes);
+        b.extend_from_slice(b"\r\n--X--\r\n");
+        let r = Request::builder().method("POST").uri("/api/imports").header(header::COOKIE, &self.cookie).header("x-crm", "1").header(header::CONTENT_TYPE, "multipart/form-data; boundary=X").body(Body::from(b)).unwrap();
+        let res = self.app.clone().oneshot(r).await.unwrap();
+        let s = res.status();
+        (s, serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap()).unwrap_or(Value::Null))
+    }
+    /// Unggah lalu terapkan dengan tebakan kolom bawaan.
+    async fn import(&self, name: &str, text: &str, send: bool) -> Value {
+        let (s, token) = self.upload(name, text.as_bytes()).await;
+        assert_eq!(s, StatusCode::OK, "{token}");
+        let token = token.as_str().unwrap();
+        let info = self.get(&format!("/uploads/{token}")).await;
+        let (s, v) = self.call("POST", &format!("/uploads/{token}/apply"), json!({"channel": info["channel"], "mapping": info["mapping"], "send": send, "consent": send})).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        v
+    }
+    async fn count(&self, sql: &'static str) -> i64 {
+        sqlx::query_scalar(sql).fetch_one(&self.st.db).await.unwrap()
+    }
+    /// Ambil template dari SendWia tiruan, isi penandanya, lalu pakai.
+    async fn template(&self) -> i64 {
+        assert_eq!(self.call("POST", "/wa/templates/sync", json!({})).await.0, StatusCode::OK);
+        let list = self.get("/wa/templates").await;
+        let t = list.as_array().unwrap().iter().find(|t| t["name"] == "halo_pelanggan").unwrap().clone();
+        let id = t["id"].as_i64().unwrap();
+        let (s, v) = self.call("PUT", &format!("/wa/templates/{id}"), json!({"name": "", "category": t["category"], "body": t["body"], "footer": t["footer"], "params": ["nama", "produk", "toko"]})).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(self.call("POST", &format!("/wa/templates/{id}/use"), json!({})).await.0, StatusCode::NO_CONTENT);
+        id
+    }
+    async fn limits(&self, extra: Value) -> (StatusCode, Value) {
+        let mut s = json!({"daily_limit": 100, "start_hour": 0, "end_hour": 24});
+        for (k, v) in extra.as_object().unwrap() {
+            s[k] = v.clone();
+        }
+        self.call("PUT", "/wa/limits", s).await
+    }
+    /// Kabar dari SendWia, bertanda tangan benar kecuali rahasianya diganti.
+    async fn hook(&self, kind: &str, data: Value, secret: &str) -> StatusCode {
+        let body = json!({"type": kind, "data": data}).to_string();
+        let t = chrono::Utc::now().timestamp();
+        let mut m = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+        m.update(format!("{t}.{body}").as_bytes());
+        let r = Request::builder().method("POST").uri("/api/webhooks/sendwia").header("x-sendwia-signature", format!("t={t},v1={}", hex::encode(m.finalize().into_bytes()))).body(Body::from(body)).unwrap();
+        self.app.clone().oneshot(r).await.unwrap().status()
+    }
+    async fn switch(&self, on: bool) -> StatusCode {
+        self.call("PUT", "/wa/enabled", json!({"enabled": on})).await.0
+    }
+    async fn settings(&self, extra: Value) {
+        self.template().await;
+        assert_eq!(self.limits(extra).await.0, StatusCode::OK);
+        assert_eq!(self.switch(true).await, StatusCode::OK);
+    }
+    /// Lewati jeda antar pesan.
+    async fn tick(&self) -> bool {
+        sqlx::query("update wa_messages set sent_at = sent_at - interval '1 minute' where sent_at is not null").execute(&self.st.db).await.unwrap();
+        wa::tick(&self.st).await.unwrap()
+    }
+}
+
+const SHOPEE: &str = "No. Pesanan,Status Pesanan,Waktu Pesanan Dibuat,Nama Produk,Jumlah,Total Pembayaran,Nama Penerima,No. Telepon,Kota/Kabupaten
+S1,Selesai,2026-11-02 10:00,Brightening Serum,2,150.000,Budi Santoso,6281234567890,KOTA BANDUNG
+S1,Selesai,2026-11-02 10:00,Charcoal Soap,1,150.000,Budi Santoso,6281234567890,KOTA BANDUNG
+S2,Selesai,2026-11-20 10:00,SC Serum,1,99.000,Budi S,0812-3456-7890,KOTA BANDUNG
+S3,Selesai,2026-11-21 10:00,SC Serum,1,99.000,Tini,081200002222,KOTA DEPOK
+S4,Dibatalkan,2026-11-21 10:00,SC Serum,1,99.000,Batal,081200009999,KOTA DEPOK
+S5,Selesai,2026-11-21 10:00,SC Serum,1,99.000,S***i,62812****22,KOTA DEPOK
+";
+
+type Seen = Arc<Mutex<Vec<Value>>>;
+/// SendWia tiruan: mencatat kiriman, menjawab sesuai nomor tujuannya, dan menyimpan template.
+async fn sendwia() -> (SendWia, Seen) {
+    type Db = Arc<Mutex<Vec<Value>>>;
+    type S = (Seen, Db);
+    let err = |status: u16, code: &str, m: &str| (StatusCode::from_u16(status).unwrap(), Json(json!({"error": {"code": code, "message": m}}))).into_response();
+    let messages = move |State((seen, _)): State<S>, Json(b): Json<Value>| async move {
+        let to = b["to"].as_str().unwrap().to_string();
+        let n = { let mut s = seen.lock().unwrap(); s.push(b); s.len() };
+        match &to[to.len() - 4..] {
+            "0131" => err(422, "recipient_not_on_whatsapp", "Nomor ini tidak bisa menerima pesan"),
+            "0429" => err(429, "rate_limited", "Terlalu cepat"),
+            t if t.ends_with("777") => err(422, "unknown_error", "Tidak dikenal"),
+            "0132" => err(422, "insufficient_balance", "x"),
+            _ => Json(json!({"data": {"message_id": format!("wamid.{n}"), "charge": {"total": 666}}})).into_response(),
+        }
+    };
+    let list = |State((_, db)): State<S>| async move { Json(json!({"data": {"object": "list", "data": *db.lock().unwrap()}})) };
+    let create = |State((_, db)): State<S>, Json(b): Json<Value>| async move {
+        let mut db = db.lock().unwrap();
+        let t = json!({"id": 100 + db.len(), "name": b["name"], "meta_name": b["meta_name"], "language": "id", "category": b["category"], "status": "PENDING", "type": "text", "body": b["body"], "footer": b["footer"], "variables": []});
+        db.push(t.clone());
+        Json(json!({"data": t}))
+    };
+    let one = |State((_, db)): State<S>, Path(id): Path<i64>| async move { Json(json!({"data": db.lock().unwrap().iter().find(|t| t["id"] == id)})) };
+    let drop = |State((_, db)): State<S>, Path(id): Path<i64>| async move { db.lock().unwrap().retain(|t| t["id"] != id); Json(json!({"data": {}})) };
+    let first = json!([
+        {"id": 1, "name": "Halo", "meta_name": "halo_pelanggan", "language": "id", "category": "MARKETING", "status": "APPROVED", "type": "text", "body": "Halo {{var1}}, terima kasih sudah beli {{var2}} di {{var3}}.", "footer": null, "variables": [{"example": "Rina"}, {"example": "Serum"}, {"example": "Shopee"}]},
+        {"id": 2, "name": "gambar", "meta_name": "gambar", "language": "id", "category": "MARKETING", "status": "APPROVED", "type": "image", "body": "Halo semua", "variables": []},
+    ]);
+    let seen = Seen::default();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let r = Router::new().route("/api/v2/messages", post(messages)).route("/api/v2/templates", get(list).post(create)).route("/api/v2/templates/{id}", get(one).delete(drop))
+        .with_state((seen.clone(), Arc::new(Mutex::new(first.as_array().unwrap().clone()))));
+    tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
+    (SendWia { base, key: "key-uji".into(), account: "acc_uji".into(), live: true }, seen)
+}
+async fn with_meta(pool: PgPool) -> (Uji, Seen) {
+    let (m, seen) = sendwia().await;
+    (Uji::new(pool, Config { wa: Some(m), ..Config::for_test() }).await, seen)
+}
+
+#[sqlx::test]
+async fn login_sesi_dan_hak_akses(pool: PgPool) {
+    let u = Uji::new(pool, Config::for_test()).await;
+    for path in ["/home/now", "/home/growth", "/customers", "/customers/1", "/imports", "/wa", "/users"] {
+        assert_eq!(send(&u.app, "GET", path, "", None).await.0, StatusCode::UNAUTHORIZED, "{path}");
+    }
+    let cs = u.login("cs@uji.test").await;
+    for (m, path, body) in [("GET", "/users", None), ("POST", "/users", Some(json!({"name": "x", "email": "x@x.id", "role": "admin", "active": true, "password": "12345678"}))), ("POST", "/imports/1/revert", None), ("POST", "/wa/test", Some(json!({"phone": "0812"}))), ("PUT", "/wa/enabled", Some(json!({"enabled": false}))), ("PUT", "/wa/limits", Some(json!({"daily_limit": 1, "start_hour": 1, "end_hour": 2})))] {
+        assert_eq!(send(&u.app, m, path, &cs, body).await.0, StatusCode::FORBIDDEN, "{m} {path}");
+    }
+    // Tanpa header X-CRM permintaan dari situs lain ditolak.
+    let r = Request::builder().method("POST").uri("/api/auth/logout").header(header::COOKIE, &u.cookie).body(Body::empty()).unwrap();
+    assert_eq!(u.app.clone().oneshot(r).await.unwrap().status(), StatusCode::FORBIDDEN);
+    // Akun dinonaktifkan: sesinya langsung mati.
+    let id = u.count("select id from users where role = 'cs'").await;
+    assert_eq!(u.call("PUT", &format!("/users/{id}"), json!({"name": "cs", "email": "cs@uji.test", "role": "cs", "active": false, "password": ""})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(send(&u.app, "GET", "/customers", &cs, None).await.0, StatusCode::UNAUTHORIZED);
+    // Admin tidak bisa mengunci diri sendiri.
+    let me = u.get("/auth/me").await["id"].clone();
+    assert_eq!(u.call("PUT", &format!("/users/{me}"), json!({"name": "a", "email": "admin@uji.test", "role": "cs", "active": true, "password": ""})).await.0, StatusCode::BAD_REQUEST);
+    // Salah kata sandi berkali-kali: dikunci, juga untuk kata sandi yang benar.
+    for _ in 0..8 {
+        assert_eq!(send(&u.app, "POST", "/auth/login", "", Some(json!({"email": "admin@uji.test", "password": "salah"}))).await.0, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(send(&u.app, "POST", "/auth/login", "", Some(json!({"email": "admin@uji.test", "password": "kata-sandi-uji"}))).await.0, StatusCode::TOO_MANY_REQUESTS);
+    // Ganti kata sandi mengeluarkan perangkat lain, bukan perangkat ini.
+    assert_eq!(u.call("POST", "/auth/password", json!({"current": "salah", "new": "sandi-baru-1"})).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(u.call("POST", "/auth/password", json!({"current": "kata-sandi-uji", "new": "sandi-baru-1"})).await.0, StatusCode::NO_CONTENT);
+    u.get("/customers").await;
+    assert_eq!(u.call("POST", "/auth/logout", json!({})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(send(&u.app, "GET", "/customers", &u.cookie, None).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test]
+async fn impor_dari_pratinjau_sampai_dibatalkan(pool: PgPool) {
+    let u = Uji::new(pool, Config::for_test()).await;
+    let (_, token) = u.upload("Order.shopee.csv", SHOPEE.as_bytes()).await;
+    let token = token.as_str().unwrap().to_string();
+    let info = u.get(&format!("/uploads/{token}")).await;
+    assert_eq!((info["channel"].as_str(), info["rows"].as_i64()), (Some("shopee"), Some(6)));
+    let (s, p) = u.call("POST", &format!("/uploads/{token}/preview"), json!({"channel": "shopee", "mapping": info["mapping"]})).await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert_eq!((p["orders_new"].as_i64(), p["customers_new"].as_i64(), p["messages"].as_i64(), p["cancelled"].as_i64(), p["skipped"]["masked"].as_i64()), (Some(3), Some(2), Some(2), Some(1), Some(1)));
+    assert_eq!(u.count("select count(*) from customers").await, 0, "pratinjau tidak menulis apa pun");
+
+    // CS lain tidak bisa membuka unggahan ini; kirim tanpa persetujuan ditolak dan tidak ada yang tersimpan.
+    let cs = u.login("cs@uji.test").await;
+    assert_eq!(send(&u.app, "GET", &format!("/uploads/{token}"), &cs, None).await.0, StatusCode::BAD_REQUEST);
+    let path = format!("/uploads/{token}/apply");
+    assert_eq!(u.call("POST", &path, json!({"channel": "shopee", "mapping": info["mapping"], "send": true, "consent": false})).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json!({"channel": "shopee", "mapping": info["mapping"], "send": true, "consent": true});
+    // Tombol ditekan dua kali bersamaan: hanya satu yang masuk.
+    let (a, b) = tokio::join!(u.call("POST", &path, body.clone()), u.call("POST", &path, body.clone()));
+    assert_eq!([a.0, b.0].iter().filter(|s| **s == StatusCode::OK).count(), 1, "{a:?} {b:?}");
+    assert_eq!(u.count("select count(*) from imports").await, 1);
+
+    let c = u.get("/customers?sort=belanja").await;
+    assert_eq!(c["counts"]["all"], 2);
+    let budi = &c["rows"][0];
+    assert_eq!((budi["name"].as_str(), budi["phone"].as_str(), budi["orders_count"].as_i64(), budi["total_spent"].as_i64(), budi["wa_status"].as_str()), (Some("Budi S"), Some("081234567890"), Some(2), Some(249_000), Some("scheduled")));
+    let d = u.get(&format!("/customers/{}", budi["id"])).await;
+    assert_eq!((d["orders_total"].as_i64(), d["orders"][1]["summary"].as_str(), d["favourites"][0]["name"].as_str()), (Some(2), Some("Brightening Serum x2, Charcoal Soap"), Some("Brightening Serum")));
+
+    // Berkas yang sama lagi, kini S3 dibatalkan pembeli: tidak ada yang dobel, tidak ada pesan kedua.
+    let again = u.import("shopee.csv", &SHOPEE.replace("S3,Selesai", "S3,Dibatalkan"), true).await;
+    assert_eq!((again["orders_new"].as_i64(), again["orders_updated"].as_i64(), again["customers_new"].as_i64(), again["messages"].as_i64()), (Some(0), Some(3), Some(0), Some(0)));
+    // S3 satu-satunya pesanan Tini: pesannya yang masih menunggu tidak jadi dikirim.
+    assert_eq!(u.count("select count(*) from wa_messages where status = 'skipped' and error = 'Pesanannya dibatalkan.'").await, 1);
+    assert_eq!((u.count("select count(*) from orders").await, u.count("select count(*) from order_items").await, u.count("select count(*) from wa_messages").await), (3, 4, 2));
+    assert_eq!(u.count("select total_spent from customers where name = 'Tini'").await, 0);
+
+    // Membatalkan impor pertama tidak menyentuh yang juga dibawa impor kedua.
+    let first = u.count("select min(id) from imports").await;
+    assert_eq!(u.call("POST", &format!("/imports/{first}/revert"), json!({})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(u.call("POST", &format!("/imports/{first}/revert"), json!({})).await.0, StatusCode::CONFLICT);
+    // S1 dan S2 dibawa keduanya; S3 di impor kedua sudah batal, jadi hanya milik impor pertama. Tini tetap ada karena punya riwayat pesan.
+    assert_eq!((u.count("select count(*) from orders").await, u.count("select count(*) from customers").await, u.count("select count(*) from wa_messages where status = 'scheduled'").await), (2, 2, 1));
+
+    // Impor kedua ikut dibatalkan: pelanggan yang diberi catatan tetap ada.
+    let id = budi["id"].clone();
+    assert_eq!(u.call("PUT", &format!("/customers/{id}"), json!({"note": "Kulit berminyak"})).await.0, StatusCode::NO_CONTENT);
+    let second = again["id"].clone();
+    assert_eq!(u.call("POST", &format!("/imports/{second}/revert"), json!({})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!((u.count("select count(*) from orders").await, u.count("select count(*) from wa_messages where status = 'scheduled'").await, u.count("select count(*) from customers where note <> ''").await), (0, 0, 1));
+    assert_eq!(u.count("select sum(total_spent)::bigint from customers").await, 0);
+}
+
+#[sqlx::test]
+async fn impor_ulang_menjaga_data_yang_lebih_baik(pool: PgPool) {
+    let u = Uji::new(pool, Config::for_test()).await;
+    let head = "No. Pesanan,Status Pesanan,Waktu Pesanan Dibuat,Nama Produk,Total Pembayaran,Nama Penerima,No. Telepon,Kota/Kabupaten\n";
+    u.import("shopee.csv", &format!("{head}N1,Selesai,2026-12-01 10:00,Serum,100.000,budi_shop88,081200000001,KOTA DEPOK\n"), true).await;
+    let id = u.count("select id from customers").await;
+    // Arsip yang lebih tua tidak mengganti kontak terbaru.
+    u.import("arsip.csv", &format!("{head}N0,Selesai,2026-10-01 10:00,Serum,50.000,Budi Lama,081200000001,KOTA LAMA\n"), true).await;
+    let c = u.get(&format!("/customers/{id}")).await["profile"].clone();
+    assert_eq!((c["name"].as_str(), c["city"].as_str(), c["total_spent"].as_i64()), (Some("budi_shop88"), Some("KOTA DEPOK"), Some(150_000)));
+    // Nama yang diperbaiki CS bertahan; isian yang tidak dikirim tidak berubah.
+    assert_eq!(u.call("PUT", &format!("/customers/{id}"), json!({"name": "Budi Santoso", "opted_out": true})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(u.count("select count(*) from wa_messages where status = 'skipped'").await, 1, "langsung tidak jadi dikirim");
+    assert_eq!(u.call("PUT", &format!("/customers/{id}"), json!({"note": "VIP"})).await.0, StatusCode::NO_CONTENT);
+    u.import("baru.csv", &format!("{head}N2,Selesai,2026-12-20 10:00,Serum,70.000,budi_shop88,081200000001,KOTA BOGOR\n"), true).await;
+    let c = u.get(&format!("/customers/{id}")).await["profile"].clone();
+    assert_eq!((c["name"].as_str(), c["city"].as_str(), c["note"].as_str(), c["opted_out"].as_bool()), (Some("Budi Santoso"), Some("KOTA BOGOR"), Some("VIP"), Some(true)));
+    // Pesanan batal dengan nomor HP yang sudah disensor tetap menandai pesanannya.
+    u.import("batal.csv", &format!("{head}N2,Dibatalkan,2026-12-20 10:00,Serum,70.000,b***8,62812****01,KOTA BOGOR\n"), false).await;
+    assert_eq!(u.count("select total_spent from customers").await, 150_000);
+
+    // Tanpa tanggal: pratinjau memberi tahu, dan tanggal yang sudah benar tidak tertimpa.
+    let (_, token) = u.upload("shopee.csv", b"No. Pesanan,Total Pembayaran,No. Telepon\nN1,120.000,081200000001\nN9,10.000,081200000002\n").await;
+    let path = format!("/uploads/{}", token.as_str().unwrap());
+    let info = u.get(&path).await;
+    let (_, p) = u.call("POST", &format!("{path}/preview"), json!({"channel": "shopee", "mapping": info["mapping"]})).await;
+    assert_eq!(p["undated"], 2);
+    let (s, _) = u.call("POST", &format!("{path}/apply"), json!({"channel": "shopee", "mapping": info["mapping"], "send": false, "consent": false})).await;
+    assert_eq!(s, StatusCode::OK);
+    let row: (String, i64) = sqlx::query_as("select ordered_at::date::text, total from orders where order_no = 'N1'").fetch_one(&u.st.db).await.unwrap();
+    assert_eq!(row, ("2026-12-01".into(), 120_000));
+}
+
+#[sqlx::test]
+async fn berkas_excel_dan_berkas_yang_salah(pool: PgPool) {
+    let u = Uji::new(pool, Config::for_test()).await;
+    let mut book = rust_xlsxwriter::Workbook::new();
+    book.add_worksheet().write(0, 0, "Petunjuk").unwrap();
+    let s = book.add_worksheet();
+    for (i, h) in ["Laporan pelanggan"].iter().enumerate() {
+        s.write(0, i as u16, *h).unwrap();
+    }
+    for (i, h) in ["Nama", "No HP", "Tanggal", "Produk", "Total"].iter().enumerate() {
+        s.write(1, i as u16, *h).unwrap();
+    }
+    let date = rust_xlsxwriter::Format::new().set_num_format("dd/mm/yyyy");
+    s.write(2, 0, "Rudi").unwrap();
+    s.write(2, 1, 6281200003333_f64).unwrap();
+    s.write_with_format(2, 2, rust_xlsxwriter::ExcelDateTime::from_ymd(2026, 11, 5).unwrap(), &date).unwrap();
+    s.write(2, 3, "Serum").unwrap();
+    s.write(2, 4, 85000).unwrap();
+    s.write(5000, 16383, "sel nyasar").unwrap();
+    let bytes = book.save_to_buffer().unwrap();
+    let (code, token) = u.upload("Pelanggan.XLSX", &bytes).await;
+    assert_eq!(code, StatusCode::OK, "{token}");
+    let info = u.get(&format!("/uploads/{}", token.as_str().unwrap())).await;
+    let (code, v) = u.call("POST", &format!("/uploads/{}/apply", token.as_str().unwrap()), json!({"channel": "tokopedia", "mapping": info["mapping"], "send": false, "consent": false})).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let row: (String, i64, String) = sqlx::query_as("select c.phone, o.total, o.ordered_at::date::text from customers c join orders o on o.customer_id = c.id").fetch_one(&u.st.db).await.unwrap();
+    assert_eq!(row, ("081200003333".into(), 85_000, "2026-11-05".into()));
+    assert_eq!(u.count("select count(*) from wa_messages").await, 0, "tanpa centang kirim tidak ada pesan");
+
+    // Titik koma, tanda kutip Excel, dan huruf Latin-1.
+    let latin: Vec<u8> = "Laporan Penjualan November 2026\nNama;Nomor HP\nAndr\u{e9};'081200004444\n".chars().map(|c| c as u8).collect();
+    let (code, token) = u.upload("a.csv", &latin).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(u.get(&format!("/uploads/{}", token.as_str().unwrap())).await["sample"][0], json!(["Andr\u{e9}", "081200004444"]));
+    for (name, bytes) in [("foto.png", &b"xx"[..]), ("a.xlsx", b"bukan excel"), ("a.csv", b""), ("a.csv", b"Nama,HP\n")] {
+        assert_eq!(u.upload(name, bytes).await.0, StatusCode::BAD_REQUEST, "{name}");
+    }
+}
+
+#[sqlx::test]
+async fn pesan_pertama_hanya_sekali_per_pelanggan(pool: PgPool) {
+    let (u, seen) = with_meta(pool).await;
+    u.import("shopee.csv", SHOPEE, true).await;
+    assert!(!u.tick().await, "sakelar bawaan mati: tidak ada yang terkirim");
+    u.settings(json!({})).await;
+    assert!(u.tick().await && u.tick().await);
+    assert!(!u.tick().await, "antrean habis");
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        let budi = seen.iter().find(|b| b["to"] == "6281234567890").unwrap();
+        assert_eq!((budi["from"].as_str(), budi["template_id"].as_i64(), budi["max_charge_idr"].is_i64()), (Some("acc_uji"), Some(1), true));
+        assert_eq!(budi["components"], json!( [{"type": "body", "parameters": [{"type": "text", "text": "Budi"}, {"type": "text", "text": "SC Serum"}, {"type": "text", "text": "Shopee"}]}]));
+    }
+    // Pesanan baru dari orang yang sama, dari toko lain: tidak ada pesan kedua.
+    u.import("tiktok.csv", "Order ID,Order Status,Created Time,Product Name,Order Amount,Recipient,Phone #\nT1,Completed,20/12/2026 10:00:00,Sabun,50000,Budi,(+62)81234567890\n", true).await;
+    assert!(!u.tick().await);
+    let p = u.get("/wa?status=sent").await;
+    assert_eq!((p["counts"]["sent"].as_i64(), p["counts"]["today"].as_i64(), p["total"].as_i64()), (Some(2), Some(2), Some(2)));
+    assert_eq!(p["rows"][0]["body"], "Halo Budi, terima kasih sudah beli SC Serum di Shopee.");
+
+    // Status dari webhook: harus bertanda tangan, dan tidak mundur.
+    let status = |s: &str| json!({"message_id": "wamid.1", "status": s});
+    assert_eq!(u.hook("message.status", status("read"), "salah").await, StatusCode::FORBIDDEN);
+    for s in ["read", "delivered", "sent"] {
+        assert_eq!(u.hook("message.status", status(s), "rahasia-uji").await, StatusCode::OK);
+    }
+    assert_eq!(u.count("select count(*) from wa_messages where status = 'read'").await, 1);
+    // Balas STOP: tidak dihubungi lagi.
+    assert_eq!(u.hook("contact.opted_out", json!({"phone": "6281234567890"}), "rahasia-uji").await, StatusCode::OK);
+    assert_eq!(u.count("select count(*) from customers where opted_out and phone = '081234567890'").await, 1);
+}
+
+#[sqlx::test]
+async fn gagal_batas_harian_dan_minta_tidak_dihubungi(pool: PgPool) {
+    let (u, seen) = with_meta(pool).await;
+    u.settings(json!({"daily_limit": 1})).await;
+    u.import("a.csv", "Nama,No HP\nSatu,081200000001\nDua,081200000002\n", true).await;
+    assert!(u.tick().await);
+    assert!(!u.tick().await, "batas harian tercapai");
+    u.settings(json!({})).await;
+    // Minta tidak dihubungi sesudah dijadwalkan.
+    sqlx::query("update customers set opted_out = true where name = 'Dua'").execute(&u.st.db).await.unwrap();
+    assert!(!u.tick().await);
+    assert_eq!(u.count("select count(*) from wa_messages where status = 'skipped'").await, 1);
+    let id = u.count("select id from wa_messages where status = 'skipped'").await;
+    assert_eq!(u.call("POST", &format!("/wa/{id}/retry"), json!({})).await.0, StatusCode::CONFLICT);
+
+    // Nomor tanpa WhatsApp: hanya pesan itu yang gagal. Terlalu cepat: ditunda.
+    u.import("b.csv", "Nama,No HP\nTanpa WA,081200000131\nCepat,081200000429\n", true).await;
+    assert!(u.tick().await && u.tick().await);
+    assert_eq!(u.count("select count(*) from wa_messages where status = 'failed' and error like '%Nomor ini%'").await, 1);
+    assert_eq!(u.count("select count(*) from wa_messages where status = 'scheduled' and send_at > now() + interval '9 minutes' and sent_at is null").await, 1);
+
+    // Saldo habis: berhenti sendiri, pesannya kembali mengantre, alasannya tampil.
+    u.import("c.csv", "Nama,No HP\nTemplate,081200000132\nLain,081200000903\n", true).await;
+    assert!(u.tick().await);
+    let n = seen.lock().unwrap().len();
+    assert!(!u.tick().await, "sudah berhenti");
+    assert_eq!(seen.lock().unwrap().len(), n);
+    let now = u.get("/home/now").await;
+    assert_eq!((now["wa_enabled"].as_bool(), now["wa_paused"].as_str()), (Some(false), Some("Saldo SendWia tidak cukup. Isi saldo dulu di SendWia.")));
+    assert_eq!(u.count("select count(*) from wa_messages where status = 'scheduled'").await, 3);
+}
+
+#[sqlx::test]
+async fn masalah_akun_menghentikan_antrean(pool: PgPool) {
+    let (u, _) = with_meta(pool).await;
+    u.settings(json!({})).await;
+    // Ditolak dengan alasan yang tidak dikenal untuk semua orang: berhenti setelah 5 kali, bukan menghabiskan antrean.
+    let rows: String = (0..9).map(|i| format!("Orang {i},08120000{i}777\n")).collect();
+    u.import("a.csv", &format!("Nama,No HP\n{rows}"), true).await;
+    for _ in 0..5 {
+        assert!(u.tick().await);
+    }
+    assert!(!u.tick().await);
+    let w = u.get("/wa").await;
+    assert_eq!((w["counts"]["failed"].as_i64(), w["counts"]["scheduled"].as_i64(), w["counts"]["today"].as_i64(), w["settings"]["enabled"].as_bool()), (Some(5), Some(4), Some(0), Some(false)));
+    assert!(w["rows"].as_array().unwrap().iter().any(|r| r["error"].as_str().is_some_and(|e| e.contains("Tidak dikenal"))));
+
+    // Kunci pengiriman sama saat diulang otomatis, dan berganti saat orang menekan "Kirim lagi".
+    let id = u.count("select min(id) from wa_messages where status = 'failed'").await;
+    assert_eq!(u.call("POST", &format!("/wa/{id}/retry"), json!({})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(u.count("select round::bigint from wa_messages order by id limit 1").await + u.count("select attempts::bigint from wa_messages order by id limit 1").await, 1);
+    // Kabar gagal lewat webhook membawa alasannya.
+    sqlx::query("delete from wa_messages").execute(&u.st.db).await.unwrap();
+    u.import("b.csv", "Nama,No HP\nBaik,081200000001\n", true).await;
+    assert_eq!(u.switch(true).await, StatusCode::OK);
+    assert!(u.tick().await);
+    let ext: String = sqlx::query_scalar("select external_id from wa_messages").fetch_one(&u.st.db).await.unwrap();
+    assert_eq!(u.hook("message.failed", json!({"message_id": ext, "error": {"message": "[131049] tidak diantar"}}), "rahasia-uji").await, StatusCode::OK);
+    let w = u.get("/wa").await;
+    assert_eq!((w["rows"][0]["status"].as_str(), w["rows"][0]["error"].as_str()), (Some("failed"), Some("[131049] tidak diantar")));
+}
+
+#[sqlx::test]
+async fn pengaturan_wa_diperiksa(pool: PgPool) {
+    let u = Uji::new(pool.clone(), Config::for_test()).await;
+    assert_eq!(u.switch(true).await, StatusCode::BAD_REQUEST, "tanpa API key tidak bisa dinyalakan");
+    assert_eq!(u.call("POST", "/wa/templates/sync", json!({})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(u.limits(json!({"start_hour": 20, "end_hour": 8})).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    // Server yang tidak boleh mengirim (komputer pengembang): sakelar ditolak, dan antrean diam walau sakelarnya telanjur menyala.
+    let (sw, seen) = sendwia().await;
+    let u = Uji::login_only(pool, Config { wa: Some(SendWia { live: false, ..sw }), ..Config::for_test() }).await;
+    u.template().await;
+    assert_eq!(u.switch(true).await, StatusCode::BAD_REQUEST);
+    sqlx::query("update settings set value = value || '{\"enabled\": true, \"start_hour\": 0, \"end_hour\": 24}' where key = 'wa'").execute(&u.st.db).await.unwrap();
+    u.import("a.csv", "Nama,No HP\nSatu,081200000001\n", true).await;
+    assert!(!u.tick().await);
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[sqlx::test]
+async fn template_ditambah_diubah_dan_dihapus(pool: PgPool) {
+    let (u, _) = with_meta(pool).await;
+    let used = u.template().await;
+    let list = u.get("/wa/templates").await;
+    assert_eq!(list[1]["body"], "Halo {{1}}, terima kasih sudah beli {{2}} di {{3}}.");
+    // Template bergambar tidak bisa dipakai, dan yang sedang dipakai tidak bisa dihapus.
+    let image = list[0]["id"].as_i64().unwrap();
+    assert_eq!(u.call("POST", &format!("/wa/templates/{image}/use"), json!({})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(u.call("DELETE", &format!("/wa/templates/{used}"), json!({})).await.0, StatusCode::CONFLICT);
+    // Pilihan isi penanda tidak hilang saat disinkron ulang.
+    assert_eq!(u.call("POST", "/wa/templates/sync", json!({})).await.1[1]["params"], json!(["nama", "produk", "toko"]));
+
+    let new = |k: &str, v: Value| { let mut t = json!({"name": "promo_baru", "category": "MARKETING", "body": "Halo {{ 1 }}, ada promo.", "footer": "", "params": ["nama"]}); t[k] = v; t };
+    for (k, v, field) in [("name", json!("Promo Baru"), "name"), ("name", json!("halo_pelanggan"), "name"), ("body", json!("{{1}} halo ya"), "body"), ("body", json!("Halo {{2}} ya"), "body"), ("params", json!([""]), "params"), ("params", json!(["gaji"]), "params"), ("category", json!("LAIN"), "category"), ("footer", json!("{{1}}"), "footer")] {
+        let (s, r) = u.call("POST", "/wa/templates", new(k, v.clone())).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{k} {v}");
+        assert!(r["fields"][field].is_string(), "{k} {v}: {r}");
+    }
+    let (s, t) = u.call("POST", "/wa/templates", new("footer", json!("Balas STOP untuk berhenti"))).await;
+    assert_eq!((s, t["status"].as_str(), t["body"].as_str(), t["params"].clone()), (StatusCode::OK, Some("PENDING"), Some("Halo {{1}}, ada promo."), json!(["nama"])));
+    let id = t["id"].as_i64().unwrap();
+    assert_eq!(u.call("POST", &format!("/wa/templates/{id}/use"), json!({})).await.0, StatusCode::BAD_REQUEST, "belum disetujui Meta");
+    // Teks yang berubah menjadi versi baru; yang lama tetap ada.
+    let (s, v2) = u.call("PUT", &format!("/wa/templates/{id}"), new("body", json!("Hai {{1}}, ada promo baru."))).await;
+    assert_eq!((s, v2["name"].as_str()), (StatusCode::OK, Some("promo_baru_v2")));
+    assert_eq!(u.get("/wa/templates").await.as_array().unwrap().len(), 4);
+    assert_eq!(u.call("DELETE", &format!("/wa/templates/{id}"), json!({})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(u.call("POST", "/wa/templates/sync", json!({})).await.1.as_array().unwrap().len(), 3);
+    // CS hanya melihat.
+    let cs = u.login("cs@uji.test").await;
+    for (m, p) in [("POST", "/wa/templates".to_string()), ("POST", "/wa/templates/sync".into()), ("PUT", format!("/wa/templates/{used}")), ("DELETE", format!("/wa/templates/{image}")), ("POST", format!("/wa/templates/{used}/use")), ("PUT", "/wa/limits".into())] {
+        assert_eq!(send(&u.app, m, &p, &cs, Some(new("name", json!("coba_cs")))).await.0, StatusCode::FORBIDDEN, "{m} {p}");
+    }
+}
+
+#[sqlx::test]
+async fn beranda_dan_kelompok_pelanggan(pool: PgPool) {
+    let u = Uji::new(pool, Config::for_test()).await;
+    let day = |n: i64| (crm::period::today() - chrono::Duration::days(n)).to_string();
+    u.import("shopee.csv", &format!("No. Pesanan,Waktu Pesanan Dibuat,Nama Produk,Jumlah,Total Pembayaran,Nama Penerima,No. Telepon\nA,{} 00:10,Serum,2,100.000,Aktif 100%,081200000001\nB,{} 23:50,Serum,1,50.000,Sapa,081200000002\nC,{} 09:00,Sabun,5,70.000,Hilang,081200000003\n", day(0), day(45), day(200)), false).await;
+    let c = u.get("/customers").await["counts"].clone();
+    assert_eq!(c, json!({"all": 3, "aktif": 1, "sapa": 1, "hilang": 1}));
+    for (q, n) in [("segment=sapa", 1), ("q=100%25", 1), ("q=%25", 1), ("q=0812-0000-0003", 1), ("q=62812", 3), ("channel=tiktok", 0), ("page=99", 3)] {
+        assert_eq!(u.get(&format!("/customers?{q}")).await["rows"].as_array().unwrap().len(), n, "{q}");
+    }
+    let now = u.get("/home/now").await;
+    assert_eq!((now["customers"].as_i64(), now["greet"][0]["name"].as_str(), now["greet"][0]["days"].as_i64()), (Some(3), Some("Sapa"), Some(45)));
+    let g = u.get("/home/growth?period=today").await;
+    assert_eq!((g["channels"][0]["value"].as_i64(), g["buyers"].as_i64(), g["returning"].as_i64(), g["trend"].as_array().unwrap().len()), (Some(100_000), Some(1), Some(0), 1));
+    let g = u.get("/home/growth?period=all").await;
+    let sum: i64 = g["trend"].as_array().unwrap().iter().map(|p| p["values"][0].as_i64().unwrap()).sum();
+    assert_eq!((g["unit"].as_str(), sum, g["products"][0]["name"].as_str()), (Some("month"), 220_000, Some("Sabun")));
+    assert_eq!(send(&u.app, "GET", "/home/growth?period=custom", &u.cookie, None).await.0, StatusCode::BAD_REQUEST);
+}
