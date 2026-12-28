@@ -323,7 +323,7 @@ pub fn parse(rows: &[Vec<String>], m: &Mapping, per_item: bool) -> Result<Parsed
             ordered_at,
             total, items, phone_key,
             phone: format!("0{}", &phone[2..]),
-            name: if name.is_empty() || name.contains('*') { "Pelanggan".into() } else { name.chars().take(120).collect() },
+            name: if name.is_empty() || name.contains('*') { "Customer".into() } else { name.chars().take(120).collect() },
             city: first(m.city).chars().take(80).collect(),
             address: Some(first(m.address)).filter(|a| !a.contains("**")).unwrap_or_default().chars().take(400).collect(),
         });

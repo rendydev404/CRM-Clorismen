@@ -34,7 +34,7 @@ function Start({ n }: { n: Now }) {
   const steps = [
     ['Impor data customer', 'Unggah berkas ekspor pesanan dari marketplace, website, atau sheet WhatsApp.', n.customers > 0],
     ['Pilih template pesan pertama', 'Dari template yang sudah disetujui Meta, lalu nyalakan pengirimannya.', n.wa_template && n.wa_enabled],
-    ['ChatGerCep melanjutkan', 'Saat pelanggan membalas, percakapannya ditangani ChatGerCep.', false],
+    ['ChatGerCep melanjutkan', 'Saat customer membalas, percakapannya ditangani ChatGerCep.', false],
   ] as const
   return (
     <div className="card mx-auto mt-4 max-w-2xl p-6 sm:p-9">
@@ -79,7 +79,7 @@ function Notice({ n }: { n: Now }) {
 function First({ n }: { n: Now }) {
   const w = n.wa
   const items = [
-    [Users, 'Pelanggan', n.customers, 'di data CRM', { to: '/pelanggan' }],
+    [Users, 'Customer', n.customers, 'di data CRM', { to: '/customer' }],
     [Clock, 'Menunggu dikirim', w.scheduled, w.today > 0 ? `${angka(w.today)} terkirim hari ini` : 'Belum ada yang terkirim hari ini', { to: '/whatsapp', search: { status: 'scheduled' } }],
     [CheckCheck, 'Sudah dikirimi', w.sent, w.sent > 0 ? `${Math.round((w.read / w.sent) * 100)}% sudah dibaca` : 'Belum ada', { to: '/whatsapp', search: { status: 'sent' } }],
     [MessageCircleX, 'Gagal', w.failed, w.failed > 0 ? 'Lihat alasannya' : 'Tidak ada yang gagal', { to: '/whatsapp', search: { status: 'failed' } }],
@@ -117,14 +117,14 @@ function Greet({ n }: { n: Now }) {
       note="Terakhir beli 31 sampai 90 hari lalu, belanja terbesar di atas."
       action={
         n.greet.length > 0 && (
-          <Link to="/pelanggan" search={{ segment: 'sapa', sort: 'belanja' }} className="link text-[13px]">
+          <Link to="/customer" search={{ segment: 'sapa', sort: 'belanja' }} className="link text-[13px]">
             Lihat semua
           </Link>
         )
       }
     >
       {n.greet.length === 0 ? (
-        <Empty title="Belum ada">Pelanggan yang produknya kira-kira sudah habis muncul di sini.</Empty>
+        <Empty title="Belum ada">Customer yang produknya kira-kira sudah habis muncul di sini.</Empty>
       ) : (
         <ul>
           {n.greet.map((c) => (
@@ -142,7 +142,7 @@ const Row = ({ id, name, note, children }: { id?: number; name: string; note?: s
   <li className="flex items-center gap-3 border-t px-4 py-2.5 sm:px-5">
     <div className="min-w-0 flex-1">
       {id ? (
-        <Link to="/pelanggan/$id" params={{ id }} className="block truncate font-semibold hover:underline">
+        <Link to="/customer/$id" params={{ id }} className="block truncate font-semibold hover:underline">
           {name}
         </Link>
       ) : (
@@ -167,7 +167,7 @@ function Progress({ greet }: { greet: ReactNode }) {
   return (
     <>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-[18px]">Belanja pelanggan</h2>
+        <h2 className="text-[18px]">Belanja customer</h2>
         <div className="flex items-center gap-2">
           <PeriodPicker value={search} onChange={(s) => navigate({ search: s, resetScroll: false })} />
         </div>
@@ -216,7 +216,7 @@ function Progress({ greet }: { greet: ReactNode }) {
               <Fact label="Pesanan" value={angka(orders)}>
                 {orders > 0 ? `Rata-rata ${rp(total / orders)} per pesanan` : 'Belum ada pesanan'}
               </Fact>
-              <Fact label="Pelanggan yang belanja" value={angka(g.buyers)}>
+              <Fact label="Customer yang belanja" value={angka(g.buyers)}>
                 {angka(g.returning)} di antaranya beli lebih dari sekali
               </Fact>
             </section>

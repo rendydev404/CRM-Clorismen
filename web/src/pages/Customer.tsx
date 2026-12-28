@@ -19,8 +19,8 @@ export default function Customer() {
   const { profile: p, orders, orders_total, favourites } = q.data
   return (
     <>
-      <Link to="/pelanggan" className="link mb-3 inline-block text-[13.5px]">
-        Semua pelanggan
+      <Link to="/customer" className="link mb-3 inline-block text-[13.5px]">
+        Semua customer
       </Link>
       <PageTitle title={p.name} note={[p.phone, p.city].filter(Boolean).join(', ')}>
         {p.opted_out ? <Chip tone="bad">Jangan dihubungi</Chip> : <WaButton phone={p.phone} name={p.name} label="Chat di WhatsApp" />}
@@ -98,16 +98,16 @@ export default function Customer() {
 }
 
 function Edit({ p }: { p: CustomerProfile }) {
-  // Hanya perubahan pengguna yang disimpan di sini dan dikirim, jadi perubahan orang lain pada pelanggan yang sama tidak tertimpa.
+  // Hanya perubahan pengguna yang disimpan di sini dan dikirim, jadi perubahan orang lain pada customer yang sama tidak tertimpa.
   const [edit, setF] = useState<CustomerInput>({})
   const f = { name: p.name, note: p.note, opted_out: p.opted_out, ...edit }
-  const save = useMutation({ mutationFn: () => api.put(`/customers/${p.id}`, edit), onSuccess: () => toast.success('Data pelanggan disimpan.'), onError: (e) => !(e instanceof ApiError && Object.keys(e.fields).length) && toast.error(e.message) })
+  const save = useMutation({ mutationFn: () => api.put(`/customers/${p.id}`, edit), onSuccess: () => toast.success('Data customer disimpan.'), onError: (e) => !(e instanceof ApiError && Object.keys(e.fields).length) && toast.error(e.message) })
   const err = save.error instanceof ApiError ? save.error.fields : {}
   // Isian yang sudah sama dengan data tersimpan tidak perlu dikirim.
   useEffect(() => setF((e) => ({ ...(e.name !== undefined && e.name !== p.name && { name: e.name }), ...(e.note !== undefined && e.note !== p.note && { note: e.note }), ...(e.opted_out !== undefined && e.opted_out !== p.opted_out && { opted_out: e.opted_out }) })), [p])
   const same = f.name === p.name && f.note === p.note && f.opted_out === p.opted_out
   return (
-    <Card title="Data pelanggan">
+    <Card title="Data customer">
       <form
         className="grid gap-4 border-t p-4 sm:p-5"
         onSubmit={(e) => {
@@ -120,7 +120,7 @@ function Edit({ p }: { p: CustomerProfile }) {
         <label className="flex items-start gap-2.5">
           <input type="checkbox" className="mt-1 size-4 accent-(--brand)" checked={f.opted_out} onChange={(e) => setF({ ...edit, opted_out: e.target.checked })} />
           <span>
-            <span className="font-semibold">Jangan hubungi pelanggan ini</span>
+            <span className="font-semibold">Jangan hubungi customer ini</span>
             <span className="block text-[13px] text-muted">Pesan yang masih menunggu tidak akan dikirim.</span>
           </span>
         </label>

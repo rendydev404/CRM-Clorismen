@@ -30,7 +30,7 @@ fn explain(code: &str, message: Option<&str>) -> String {
         "template_not_found" => "Template ini sudah tidak ada di SendWia.".into(),
         "template_pending" => "Template ini masih menunggu persetujuan Meta.".into(),
         "template_rejected" => "Template ini ditolak Meta.".into(),
-        "recipient_unsubscribed" => "Pelanggan ini sudah membalas STOP.".into(),
+        "recipient_unsubscribed" => "Customer ini sudah membalas STOP.".into(),
         "spend_limit_reached" => "Batas pengeluaran di SendWia tercapai.".into(),
         _ => match message {
             Some(m) => format!("SendWia: {}", m.chars().take(300).collect::<String>()),

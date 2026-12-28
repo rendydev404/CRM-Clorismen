@@ -13,7 +13,7 @@ export const nowQuery = { queryKey: ['home', 'now'], queryFn: ({ signal }: { sig
 const MENU = [
   { to: '/', label: 'Beranda', icon: Home },
   { to: '/impor', label: 'Impor data customer', icon: FileUp },
-  { to: '/pelanggan', label: 'Pelanggan', icon: Users },
+  { to: '/customer', label: 'Customer', icon: Users },
   { to: '/whatsapp', label: 'Pesan pertama', icon: MessageCircle },
   { to: '/template', label: 'Template', icon: LayoutTemplate },
   { to: '/pengguna', label: 'Pengguna', icon: UserCog, admin: true },
@@ -33,11 +33,11 @@ function useTheme() {
   ] as const
 }
 
-/** Kotak cari pelanggan di header, sama letaknya dengan kotak cari di website. */
+/** Kotak cari customer di header, sama letaknya dengan kotak cari di website. */
 function Find() {
   const navigate = useNavigate()
   const loc = useRouterState({ select: (s) => s.location })
-  const q = loc.pathname === '/pelanggan' ? ((loc.search as { q?: string }).q ?? '') : ''
+  const q = loc.pathname === '/customer' ? ((loc.search as { q?: string }).q ?? '') : ''
   const [text, setText] = useState(q)
   useEffect(() => setText(q), [q])
   return (
@@ -46,11 +46,11 @@ function Find() {
       className="flex h-11 min-w-0 flex-1 rounded-lg border border-(--field) bg-card focus-within:border-brand"
       onSubmit={(e) => {
         e.preventDefault()
-        navigate({ to: '/pelanggan', search: { q: text.trim() || undefined } })
+        navigate({ to: '/customer', search: { q: text.trim() || undefined } })
       }}
     >
       <Search size={18} className="my-auto ml-3.5 shrink-0 text-muted" />
-      <input type="search" aria-label="Cari pelanggan" placeholder="Cari nama atau nomor HP pelanggan" className="min-w-0 flex-1 bg-transparent px-3 outline-none placeholder:text-muted" value={text} onChange={(e) => setText(e.target.value)} />
+      <input type="search" aria-label="Cari customer" placeholder="Cari nama atau nomor HP customer" className="min-w-0 flex-1 bg-transparent px-3 outline-none placeholder:text-muted" value={text} onChange={(e) => setText(e.target.value)} />
       <button type="submit" className="-my-px -mr-px rounded-r-lg bg-brand px-5 font-semibold text-(--on-brand) hover:bg-(--brand-hover) sm:px-7">
         Cari
       </button>

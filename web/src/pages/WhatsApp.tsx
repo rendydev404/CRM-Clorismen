@@ -34,7 +34,7 @@ export default function WhatsApp() {
   if (!d) return <Skeleton />
   return (
     <>
-      <PageTitle title="Pesan pertama" note="Satu pesan WhatsApp resmi per pelanggan. Setelah pelanggan membalas, ChatGerCep yang melanjutkan." />
+      <PageTitle title="Pesan pertama" note="Satu pesan WhatsApp resmi per customer. Setelah customer membalas, ChatGerCep yang melanjutkan." />
       <div className="grid gap-5">
         <State d={d} />
         <Card>
@@ -70,7 +70,7 @@ function Message({ r }: { r: WaRow }) {
   return (
     <li className="grid gap-x-6 gap-y-1.5 border-t px-4 py-3.5 sm:px-5 md:grid-cols-[15rem_1fr_auto] md:items-start">
       <div className="min-w-0">
-        <Link to="/pelanggan/$id" params={{ id: r.customer_id }} className="block truncate font-semibold hover:underline">
+        <Link to="/customer/$id" params={{ id: r.customer_id }} className="block truncate font-semibold hover:underline">
           {r.name}
         </Link>
         <span className="text-[13px] text-muted">
@@ -115,7 +115,7 @@ function State({ d }: { d: WaPage }) {
         <p className="text-muted">
           {todo ?? `Pukul ${String(s.start_hour).padStart(2, '0')}.00 sampai ${String(s.end_hour).padStart(2, '0')}.00 WIB, paling banyak ${angka(s.daily_limit)} pesan per hari. Hari ini terkirim ${angka(d.counts.today)}.`}
         </p>
-        {d.connected && !d.live && <p className="rounded-lg bg-(--warn-soft) px-3.5 py-2.5 text-[13.5px] text-warn">Pengiriman ke pelanggan dikunci di server ini, supaya data contoh tidak terkirim ke orang sungguhan.</p>}
+        {d.connected && !d.live && <p className="rounded-lg bg-(--warn-soft) px-3.5 py-2.5 text-[13.5px] text-warn">Pengiriman ke customer dikunci di server ini, supaya data contoh tidak terkirim ke orang sungguhan.</p>}
         {sender && (
           <p className="num text-[13.5px]">
             Dikirim dari <strong>{sender.name}</strong>, {sender.phone}
@@ -199,7 +199,7 @@ function Test({ onClose }: { onClose: () => void }) {
           send.mutate()
         }}
       >
-        <Field label="Nomor WhatsApp" error={send.error?.message} hint="Memakai data contoh dan tidak masuk riwayat pelanggan. Biayanya tetap dipotong dari saldo SendWia.">
+        <Field label="Nomor WhatsApp" error={send.error?.message} hint="Memakai data contoh dan tidak masuk riwayat customer. Biayanya tetap dipotong dari saldo SendWia.">
           {(x) => <Input required inputMode="tel" placeholder="0812…" value={phone} onChange={(e) => setPhone(e.target.value)} {...x} />}
         </Field>
         <div className="flex justify-end">

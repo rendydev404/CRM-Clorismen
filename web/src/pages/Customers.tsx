@@ -24,12 +24,12 @@ export default function Customers() {
   const filtered = !!(s.q || s.channel)
   return (
     <>
-      <PageTitle title="Pelanggan" note={tab[3]} />
+      <PageTitle title="Customer" note={tab[3]} />
       <Card>
         <div className="flex flex-col gap-3 p-3 xl:flex-row xl:items-center xl:justify-between">
-          <nav aria-label="Kelompok pelanggan" className="flex gap-1 overflow-x-auto [scrollbar-width:none]">
+          <nav aria-label="Kelompok customer" className="flex gap-1 overflow-x-auto [scrollbar-width:none]">
             {TABS.map(([k, label, count]) => (
-              <Link key={label} to="/pelanggan" search={{ ...s, segment: k, page: undefined }} className="tab" data-on={s.segment === k} aria-current={s.segment === k ? 'page' : undefined}>
+              <Link key={label} to="/customer" search={{ ...s, segment: k, page: undefined }} className="tab" data-on={s.segment === k} aria-current={s.segment === k ? 'page' : undefined}>
                 {label} <span>{d && angka(d.counts[count])}</span>
               </Link>
             ))}
@@ -65,13 +65,13 @@ export default function Customers() {
         ) : !d ? (
           <Skeleton />
         ) : d.rows.length === 0 ? (
-          <Empty title={filtered ? 'Tidak ada yang cocok' : 'Belum ada pelanggan di sini'}>
+          <Empty title={filtered ? 'Tidak ada yang cocok' : 'Belum ada customer di sini'}>
             {filtered ? (
-              <Link to="/pelanggan" className="link">
+              <Link to="/customer" className="link">
                 Hapus pencarian
               </Link>
             ) : (
-              'Pelanggan muncul otomatis dari data yang diimpor.'
+              'Customer muncul otomatis dari data yang diimpor.'
             )}
           </Empty>
         ) : (
@@ -79,7 +79,7 @@ export default function Customers() {
             <table className="table max-md:hidden">
               <thead>
                 <tr>
-                  <th>Pelanggan</th>
+                  <th>Customer</th>
                   <th>Sumber</th>
                   <th className="r">Pesanan</th>
                   <th className="r">Total belanja</th>
@@ -94,7 +94,7 @@ export default function Customers() {
                 {d.rows.map((c) => (
                   <tr key={c.id} className="[&>td]:align-middle!">
                     <td>
-                      <Link to="/pelanggan/$id" params={{ id: c.id }} className="font-semibold hover:underline">
+                      <Link to="/customer/$id" params={{ id: c.id }} className="font-semibold hover:underline">
                         {c.name}
                       </Link>
                       <span className="block text-[13px] text-muted">
@@ -115,7 +115,7 @@ export default function Customers() {
             <ul className="md:hidden">
               {d.rows.map((c) => (
                 <li key={c.id} className="flex items-center gap-3 border-t px-4 py-3">
-                  <Link to="/pelanggan/$id" params={{ id: c.id }} className="min-w-0 flex-1">
+                  <Link to="/customer/$id" params={{ id: c.id }} className="min-w-0 flex-1">
                     <span className="block truncate font-semibold">{c.name}</span>
                     <span className="block truncate text-[13px] text-muted">
                       {hariLalu(c.days)}, {CHANNEL[c.channel]}

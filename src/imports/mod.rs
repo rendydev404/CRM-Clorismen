@@ -177,7 +177,7 @@ async fn apply(User(me): User, State(st): State<AppState>, Path(token): Path<Uui
     let u = load(&st, token, me.id).await?;
     check(&input.channel, &input.mapping, u.header.len())?;
     if input.send && !input.consent {
-        return Err(AppError::field("consent", "Centang persetujuan pelanggan dulu sebelum mengirim pesan."));
+        return Err(AppError::field("consent", "Centang persetujuan customer dulu sebelum mengirim pesan."));
     }
     let Parsed { orders, cancelled: gone, skipped } = parsed(&u.header, u.rows, input.mapping).await?;
     let ch = &input.channel;
@@ -201,7 +201,7 @@ async fn apply(User(me): User, State(st): State<AppState>, Path(token): Path<Uui
     let customers_new = sqlx::query("insert into customers (phone_key, name, phone, channel, city, address) select k, n, p, $6, c, a from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[]) t(k, n, p, c, a) on conflict (phone_key) do nothing")
         .bind(&keys).bind(col(|o| &o.name)).bind(col(|o| &o.phone)).bind(col(|o| &o.city)).bind(col(|o| &o.address)).bind(ch).execute(&mut *tx).await?.rows_affected() as i32;
     // Pelanggan lama: hanya data dari pesanan yang lebih baru yang menggantikan, dan nama yang diperbaiki CS tidak disentuh.
-    sqlx::query("update customers c set phone = t.p, name = case when c.name_edited or t.n = 'Pelanggan' then c.name else t.n end, city = coalesce(nullif(t.c, ''), c.city), address = coalesce(nullif(t.a, ''), c.address)
+    sqlx::query("update customers c set phone = t.p, name = case when c.name_edited or t.n = 'Customer' then c.name else t.n end, city = coalesce(nullif(t.c, ''), c.city), address = coalesce(nullif(t.a, ''), c.address)
         from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::timestamptz[]) t(k, n, p, c, a, at) where c.phone_key = t.k and t.at >= c.last_order_at")
         .bind(&keys).bind(col(|o| &o.name)).bind(col(|o| &o.phone)).bind(col(|o| &o.city)).bind(col(|o| &o.address)).bind(b.iter().map(|o| o.ordered_at).collect::<Vec<_>>()).execute(&mut *tx).await?;
     let ids: Vec<(String, i64)> = sqlx::query_as("select phone_key, id from customers where phone_key = any($1)").bind(&keys).fetch_all(&mut *tx).await?;

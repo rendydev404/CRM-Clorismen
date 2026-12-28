@@ -9,7 +9,7 @@ import { makeRouter } from './router'
 
 const client = new QueryClient({
   defaultOptions: { queries: { staleTime: 20_000, gcTime: 10 * 60_000, retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status >= 400 && e.status < 500) } },
-  // Perubahan apa pun (impor, pelanggan, …) menandai data lain basi; yang sedang tampil langsung diambil ulang. Tidak ditunggu,
+  // Perubahan apa pun (impor, customer, …) menandai data lain basi; yang sedang tampil langsung diambil ulang. Tidak ditunggu,
   // supaya pesan berhasil dan pindah halaman tidak tertahan. Isi unggahan tidak berubah oleh mutasi lain.
   mutationCache: new MutationCache({
     onSuccess: (_data, _vars, _ctx, mutation) => {

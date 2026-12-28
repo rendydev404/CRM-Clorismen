@@ -17,11 +17,11 @@ type WaSearch = { status?: 'scheduled' | 'sent' | 'read' | 'failed' | 'skipped';
 export const homeRoute = createRoute({ getParentRoute: () => root, path: '/', validateSearch: periodSearch, component: lazyRouteComponent(() => import('./pages/Home')) })
 export const customersRoute = createRoute({
   getParentRoute: () => root,
-  path: '/pelanggan',
+  path: '/customer',
   validateSearch: (s: Record<string, unknown>): CustomerSearch => ({ segment: one(s.segment, ['aktif', 'sapa', 'hilang']), channel: one(s.channel, CHANNELS), sort: one(s.sort, ['belanja', 'sering']), q: text(s.q), page: page(s.page) }),
   component: lazyRouteComponent(() => import('./pages/Customers')),
 })
-export const customerRoute = createRoute({ getParentRoute: () => root, path: '/pelanggan/$id', params: id, component: lazyRouteComponent(() => import('./pages/Customer')) })
+export const customerRoute = createRoute({ getParentRoute: () => root, path: '/customer/$id', params: id, component: lazyRouteComponent(() => import('./pages/Customer')) })
 export const usersRoute = createRoute({ getParentRoute: () => root, path: '/pengguna', component: lazyRouteComponent(() => import('./pages/Users')) })
 export const profileRoute = createRoute({ getParentRoute: () => root, path: '/profil', component: lazyRouteComponent(() => import('./pages/Profile')) })
 

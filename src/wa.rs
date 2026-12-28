@@ -68,7 +68,7 @@ fn rupiah(n: i64) -> String {
     out
 }
 fn vars(params: &[String], b: &Buyer) -> Vec<String> {
-    let anon = b.name.is_empty() || b.name == "Pelanggan";
+    let anon = b.name.is_empty() || b.name == "Customer";
     params.iter().map(|p| {
         let v = match p.as_str() {
             "nama" => if anon { "Kak".into() } else { b.name.split_whitespace().next().unwrap_or("Kak").to_string() },
@@ -86,7 +86,7 @@ fn vars(params: &[String], b: &Buyer) -> Vec<String> {
     }).collect()
 }
 
-const OPTED_OUT: &str = "Pelanggan minta tidak dihubungi.";
+const OPTED_OUT: &str = "Customer minta tidak dihubungi.";
 const ORDER_CANCELLED: &str = "Pesanannya dibatalkan.";
 /// Pesan yang batal terkirim hanya karena pesanannya batal boleh dijadwalkan lagi saat orangnya belanja lagi. Syarat SQL untuk alias `w`.
 pub const REOPEN: &str = "w.status = 'skipped' and w.error = 'Pesanannya dibatalkan.'";
@@ -453,7 +453,7 @@ mod tests {
     use super::*;
     #[test]
     fn isi_template_selalu_layak_kirim() {
-        let b = Buyer { name: "Pelanggan".into(), phone: String::new(), channel: "tiktok".into(), city: String::new(), order_no: Some("AUTO-ab12".into()), summary: Some("Serum\n  x2".into()), total: None };
+        let b = Buyer { name: "Customer".into(), phone: String::new(), channel: "tiktok".into(), city: String::new(), order_no: Some("AUTO-ab12".into()), summary: Some("Serum\n  x2".into()), total: None };
         assert_eq!(vars(&templates::FIELDS.map(|f| f.0.to_string()), &b), ["Kak", "Kak", "TikTok Shop", "Serum x2", "-", "-", "-"]);
         assert_eq!([0, 950, 149_000, 1_250_000].map(rupiah), ["Rp 0", "Rp 950", "Rp 149.000", "Rp 1.250.000"]);
     }

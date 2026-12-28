@@ -166,7 +166,7 @@ impl WaTemplateInput {
         self.body = render(&self.body, &(1..=30).map(|n| format!("{{{{{n}}}}}")).collect::<Vec<_>>());
         self.footer = self.footer.trim().to_string();
         let mut f = Fields::default();
-        f.check((3..=60).contains(&self.name.len()) && self.name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'), "name", "Nama 3 sampai 60 huruf kecil, angka, atau garis bawah, misalnya halo_pelanggan.");
+        f.check((3..=60).contains(&self.name.len()) && self.name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'), "name", "Nama 3 sampai 60 huruf kecil, angka, atau garis bawah, misalnya halo_customer.");
         f.check(["MARKETING", "UTILITY"].contains(&self.category.as_str()), "category", "Pilih kategorinya.");
         f.check((1..=1024).contains(&self.body.chars().count()), "body", "Isi teksnya, paling panjang 1.024 karakter.");
         f.check(!self.body.starts_with("{{") && !self.body.ends_with("}}"), "body", "Meta menolak teks yang diawali atau diakhiri penanda. Tambahkan kata sebelum atau sesudahnya.");

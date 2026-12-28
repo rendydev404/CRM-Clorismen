@@ -65,7 +65,7 @@ export default function Templates() {
                 <div className="flex-1 px-4 sm:px-5">
                   {t.params.length > 0 && (
                     <p className="mb-1.5 text-[13px] text-muted">
-                      <b className="font-semibold text-ink">Contoh.</b> Isinya mengikuti data tiap pelanggan.
+                      <b className="font-semibold text-ink">Contoh.</b> Isinya mengikuti data tiap customer.
                     </p>
                   )}
                   <Bubble body={t.body} footer={t.footer} params={t.params} />
@@ -136,7 +136,7 @@ function Edit({ t, onClose }: { t?: WaTemplate; onClose: () => void }) {
         <div className="grid gap-4 sm:grid-cols-[1fr_12rem]">
           {!t && (
             <Field label="Nama template" error={err.name} hint="Huruf kecil, angka, dan garis bawah.">
-              {(x) => <Input value={f.name} placeholder="halo_pelanggan" autoComplete="off" maxLength={60} onChange={(e) => setF({ ...f, name: e.target.value })} {...x} />}
+              {(x) => <Input value={f.name} placeholder="halo_customer" autoComplete="off" maxLength={60} onChange={(e) => setF({ ...f, name: e.target.value })} {...x} />}
             </Field>
           )}
           <Field label="Kategori" error={err.category}>
@@ -151,7 +151,7 @@ function Edit({ t, onClose }: { t?: WaTemplate; onClose: () => void }) {
             )}
           </Field>
         </div>
-        <Field label="Isi pesan" error={err.body ?? (n === null ? 'Penanda harus {{1}}, {{2}}, dan seterusnya tanpa ada yang terlewat.' : undefined)} hint="Tulis {{1}}, {{2}} di tempat yang isinya berbeda untuk tiap pelanggan.">
+        <Field label="Isi pesan" error={err.body ?? (n === null ? 'Penanda harus {{1}}, {{2}}, dan seterusnya tanpa ada yang terlewat.' : undefined)} hint="Tulis {{1}}, {{2}} di tempat yang isinya berbeda untuk tiap customer.">
           {(x) => <Textarea rows={5} maxLength={1024} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} {...x} />}
         </Field>
         {!!n && (

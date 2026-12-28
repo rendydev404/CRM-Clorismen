@@ -178,7 +178,7 @@ pub struct CustomerInput {
 async fn save(_: User, State(st): State<AppState>, Path(id): Path<i64>, Json(input): Json<CustomerInput>) -> ApiResult<StatusCode> {
     let (name, note) = (input.name.map(|s| s.trim().to_string()), input.note.map(|s| s.trim().to_string()));
     let mut f = crate::error::Fields::default();
-    f.check(name.as_ref().is_none_or(|n| (1..=120).contains(&n.chars().count())), "name", "Isi nama pelanggan.");
+    f.check(name.as_ref().is_none_or(|n| (1..=120).contains(&n.chars().count())), "name", "Isi nama customer.");
     f.check(note.as_ref().is_none_or(|n| n.chars().count() <= 2000), "note", "Catatan paling panjang 2.000 karakter.");
     f.done()?;
     let mut tx = st.db.begin().await?;

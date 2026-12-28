@@ -12,7 +12,7 @@ export default function Users() {
   const q = useQuery({ queryKey: ['users'], queryFn: ({ signal }) => api.get<UserRow[]>('/users', undefined, signal) })
   return (
     <>
-      <PageTitle title="Pengguna" note="Admin mengatur template dan akun. CS mengimpor data dan melihat pelanggan.">
+      <PageTitle title="Pengguna" note="Admin mengatur template dan akun. CS mengimpor data dan melihat customer.">
         <Button onClick={() => setEdit('new')}>Tambah pengguna</Button>
       </PageTitle>
       {q.isError ? (
