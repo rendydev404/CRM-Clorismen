@@ -247,7 +247,7 @@ async fn update(_: Admin, State(st): State<AppState>, Path(id): Path<i64>, Json(
 async fn remove(_: Admin, State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
     let t = find(&st.db, id).await?.ok_or(AppError::NotFound)?;
     if !rules::users(&st.db, id).await?.is_empty() {
-        return Err(AppError::conflict("Template ini sedang dipakai pesan otomatis. Pilih template lain dulu di menu Pesan otomatis, baru hapus yang ini."));
+        return Err(AppError::conflict("Template ini sedang dipakai pesan otomatis. Pilih template lain dulu di menu Otomasi WhatsApp, baru hapus yang ini."));
     }
     match sendwia::call(&st.http, account(&st)?, Method::DELETE, &format!("/templates/{}", t.sendwia_id), None, None).await {
         Ok(_) => {}

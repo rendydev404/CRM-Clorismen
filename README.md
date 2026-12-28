@@ -21,7 +21,7 @@ Mengubah tampilan: biarkan server menyala, lalu `pnpm dev` di folder `web` dan b
 1. Isi `SENDWIA_API_KEY` dan `SENDWIA_ACCOUNT` di `.env` (lihat `.env.example`), lalu nyalakan ulang server. Template diambil otomatis dari SendWia tiap 10 menit, dan admin mengelolanya di menu Template.
 2. Di server produksi isi `SENDWIA_KIRIM=true`. Selain itu antrean tidak pernah mengirim, supaya data contoh tidak sampai ke orang sungguhan. "Kirim tes" tetap bisa.
 3. Di SendWia, tambahkan webhook `<PUBLIC_URL>/api/webhooks/sendwia` untuk nomor itu dengan event `message.status`, `message.failed`, dan `contact.opted_out`, lalu isi rahasianya di `SENDWIA_WEBHOOK_SECRET`. Tanpa webhook pesan tetap terkirim, tetapi status sampai, dibaca, dan balasan STOP tidak masuk. Webhook ChatGerCep yang sudah ada jangan dihapus.
-4. Di menu Pesan otomatis: kirim tes ke nomor sendiri, baru nyalakan pengirimannya.
+4. Di menu Otomasi WhatsApp: kirim tes ke nomor sendiri, baru nyalakan pengirimannya.
 
 ## Pesan otomatis dan ERP
 

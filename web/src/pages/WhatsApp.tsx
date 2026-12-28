@@ -40,7 +40,7 @@ export default function WhatsApp() {
   if (!d) return <Skeleton />
   return (
     <>
-      <PageTitle title="Pesan otomatis" note="Sistem memilih pesan untuk tiap customer dari keadaan pesanannya. Balasannya dijawab AI ChatGerCep." />
+      <PageTitle title="Otomasi WhatsApp" note="Sistem memilih pesan untuk tiap customer dari keadaan pesanannya. Balasannya dijawab AI ChatGerCep." />
       <div className="grid gap-5">
         <State d={d} />
         <Rules d={d} />

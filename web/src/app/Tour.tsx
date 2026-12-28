@@ -23,7 +23,7 @@ const STEPS: Step[] = [
   { path: '/impor', at: ['import'], title: 'Tambah data dari berkas', text: 'Unggah berkas pesanan dari toko, CSV atau Excel. Kolomnya dikenali otomatis, dan Anda memeriksa hasilnya sebelum disimpan.' },
   { path: '/impor', at: ['import-history'], title: 'Salah unggah bisa dibatalkan', text: 'Setiap impor tercatat di sini. Admin bisa membatalkannya, dan data dari berkas lain tetap aman.' },
   { path: '/customer', at: ['customers'], title: 'Customer dikelompokkan otomatis', text: 'Aktif: beli dalam 30 hari terakhir. Perlu disapa: terakhir beli 31 sampai 90 hari lalu. Lama tidak beli: lebih dari 90 hari.' },
-  { path: '/whatsapp', at: ['wa'], title: 'Pesan otomatis dari nomor resmi', text: 'CRM mengirim WhatsApp lewat jalur resmi Meta, bertahap pada jam kirim. Admin menyalakan dan mematikan semuanya di sini.' },
+  { path: '/whatsapp', at: ['wa'], title: 'Otomasi WhatsApp dari nomor resmi', text: 'CRM mengirim WhatsApp lewat jalur resmi Meta, bertahap pada jam kirim. Admin menyalakan dan mematikan semuanya di sini.' },
   { path: '/whatsapp', at: ['wa-rules'], title: 'Sistem yang memilih pesannya', text: 'Empat jenis pesan aktif bersamaan. Tiap customer dikirimi yang cocok dengan keadaan pesanannya, dan tiap jenis bisa dimatikan.' },
   { path: '/whatsapp', at: ['wa-list'], title: 'Pantau setiap pesan', text: 'Lihat mana yang masih menunggu, sudah terkirim, dibaca, atau gagal beserta alasannya.' },
   { path: '/chat', at: ['chat-list'], title: 'Balasan customer masuk ke sini', text: 'AI ChatGerCep menjawabnya otomatis. Yang belum dijawab siapa pun dikumpulkan di Perlu dibalas.' },

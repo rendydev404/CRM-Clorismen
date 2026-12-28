@@ -33,7 +33,7 @@ export default function Home() {
 function Start({ n }: { n: Now }) {
   const steps = [
     ['Data customer masuk', 'Pesanan dari ERP masuk sendiri. Berkas dari toko lain bisa diunggah.', n.customers > 0],
-    ['Nyalakan pesan otomatis', 'Sistem memilih pesan untuk tiap customer dari keadaan pesanannya.', n.wa_ready && n.wa_enabled],
+    ['Nyalakan Otomasi WhatsApp', 'Sistem memilih pesan untuk tiap customer dari keadaan pesanannya.', n.wa_ready && n.wa_enabled],
     ['ChatGerCep melanjutkan', 'Saat customer membalas, percakapannya ditangani ChatGerCep.', false],
   ] as const
   return (
@@ -87,7 +87,7 @@ function First({ n }: { n: Now }) {
   return (
     <section className="card overflow-hidden" data-tour="home">
       <header className="bar flex min-h-12 items-center justify-between gap-4 px-4 sm:px-5">
-        <h2 className="truncate text-[16px] sm:text-[17px]">Pesan WhatsApp otomatis</h2>
+        <h2 className="truncate text-[16px] sm:text-[17px]">Otomasi WhatsApp</h2>
         <Link to="/whatsapp" className="flex shrink-0 items-center gap-1 text-[13.5px] font-semibold hover:underline">
           Lihat semua <ChevronRight size={16} />
         </Link>

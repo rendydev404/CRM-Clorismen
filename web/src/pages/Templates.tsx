@@ -26,7 +26,7 @@ export default function Templates() {
   const remove = useMutation({ mutationFn: (t: WaTemplate) => api.delete(`/wa/templates/${t.id}`), onSuccess: () => toast.success('Template dihapus.'), onError: (e) => toast.error(e.message), onSettled: () => setDrop(undefined) })
   return (
     <>
-      <PageTitle title="Template" note="Teks yang disetujui Meta, sama dengan yang ada di SendWia. Kapan masing-masing dikirim diatur di menu Pesan otomatis.">
+      <PageTitle title="Template" note="Teks yang disetujui Meta, sama dengan yang ada di SendWia. Kapan masing-masing dikirim diatur di menu Otomasi WhatsApp.">
         {admin && (
           <>
             <Button busy={sync.isPending} onClick={() => sync.mutate()}>
