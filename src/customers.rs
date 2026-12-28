@@ -24,7 +24,7 @@ pub struct CustomerRow {
     /// Hari kalender sejak terakhir beli. null = belum ada pesanan di data.
     pub days: Option<i32>,
     pub opted_out: bool,
-    /// Status pesan pertama, null = belum dijadwalkan.
+    /// Status pesan otomatis terakhir, null = belum pernah.
     pub wa_status: Option<String>,
 }
 pub const COLS: &str = "c.id, c.name, c.phone, c.channel, c.city, c.orders_count, c.total_spent, current_date - c.last_order_at::date as days, c.opted_out, w.status as wa_status";
@@ -93,7 +93,7 @@ async fn list(_: User, State(st): State<AppState>, Query(q): Query<ListQuery>) -
     };
     let page = q.page.clamp(1, ((total + PER_PAGE - 1) / PER_PAGE).max(1));
 
-    let mut b = QueryBuilder::new(format!("select {COLS} from customers c left join wa_messages w on w.customer_id = c.id"));
+    let mut b = QueryBuilder::new(format!("select {COLS} from customers c left join lateral (select * from wa_messages m where m.customer_id = c.id order by m.id desc limit 1) w on true"));
     filter(&mut b, &q);
     if let Some(s) = segment {
         b.push(" and ").push(s);
@@ -136,6 +136,9 @@ pub struct CustomerOrder {
     pub channel: String,
     pub order_no: String,
     pub cancelled: bool,
+    /// Dari ERP: unpaid, paid, packed, shipped, completed, cancelled, atau refund. null = dari berkas.
+    pub status: Option<String>,
+    pub tracking: String,
     pub summary: String,
     pub total: i64,
     pub ordered_at: DateTime<Utc>,
@@ -159,8 +162,8 @@ pub struct CustomerDetail {
 
 async fn show(_: User, State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<CustomerDetail>> {
     let profile = sqlx::query_as("select c.id, c.name, c.phone, c.channel, c.city, c.address, c.note, c.opted_out, c.orders_count, c.total_spent, c.first_order_at, c.last_order_at,
-        w.status as wa_status, w.body as wa_body, w.error as wa_error, coalesce(w.sent_at, w.send_at) as wa_at, (select h.id from chats h where h.phone_key = c.phone_key) as chat_id from customers c left join wa_messages w on w.customer_id = c.id where c.id = $1").bind(id).fetch_one(&st.db);
-    let orders = sqlx::query_as("select id, channel, order_no, cancelled, summary, total, ordered_at from orders where customer_id = $1 order by ordered_at desc, id desc limit 50").bind(id).fetch_all(&st.db);
+        w.status as wa_status, w.body as wa_body, w.error as wa_error, coalesce(w.sent_at, w.send_at) as wa_at, (select h.id from chats h where h.phone_key = c.phone_key) as chat_id from customers c left join lateral (select * from wa_messages m where m.customer_id = c.id order by m.id desc limit 1) w on true where c.id = $1").bind(id).fetch_one(&st.db);
+    let orders = sqlx::query_as("select id, channel, order_no, cancelled, status, tracking, summary, total, ordered_at from orders where customer_id = $1 order by ordered_at desc, id desc limit 50").bind(id).fetch_all(&st.db);
     let total = sqlx::query_scalar("select count(*) from orders where customer_id = $1").bind(id).fetch_one(&st.db);
     let fav = sqlx::query_as("select i.name, sum(i.qty)::bigint as qty, count(distinct i.order_id) as orders from orders o join order_items i on i.order_id = o.id
         where o.customer_id = $1 and not o.cancelled group by i.name order by qty desc, i.name limit 5").bind(id).fetch_all(&st.db);

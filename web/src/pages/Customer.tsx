@@ -60,13 +60,14 @@ export default function Customer() {
                       <span className="block truncate text-[13px] text-muted">
                         {tgl(o.ordered_at)}, {CHANNEL[o.channel] ?? o.channel}
                         {!o.order_no.startsWith('AUTO-') && `, ${o.order_no}`}
+                        {o.tracking && `, resi ${o.tracking}`}
                       </span>
                     </div>
                     <div className="num text-right font-semibold">
-                      <span className={cx(o.cancelled && 'text-muted line-through')}>{rp(o.total)}</span>
+                      <span className={cx(o.cancelled && 'text-muted', o.cancelled && o.status !== 'unpaid' && 'line-through')}>{rp(o.total)}</span>
                       {o.cancelled && (
                         <span className="mt-0.5 block">
-                          <Chip tone="bad">Batal</Chip>
+                          <Chip tone={o.status === 'unpaid' ? 'warn' : 'bad'}>{o.status === 'unpaid' ? 'Belum bayar' : o.status === 'refund' ? 'Dikembalikan' : 'Batal'}</Chip>
                         </span>
                       )}
                     </div>
@@ -77,9 +78,9 @@ export default function Customer() {
           </Card>
         </div>
         <div className="grid gap-5">
-          <Card title="Pesan pertama" action={<WaChip status={p.wa_status} />}>
+          <Card title="Pesan otomatis terakhir" action={<WaChip status={p.wa_status} />}>
             <div className="border-t px-4 py-4 text-[14px] sm:px-5">
-              {p.wa_body ? <p className="rounded-lg rounded-tl-none bg-soft px-3.5 py-2.5 whitespace-pre-line">{p.wa_body}</p> : <p className="text-muted">{p.wa_status ? 'Isi pesan dibuat saat dikirim.' : 'Pesan dijadwalkan saat impor, bila pilihan kirimnya dicentang.'}</p>}
+              {p.wa_body ? <p className="rounded-lg rounded-tl-none bg-soft px-3.5 py-2.5 whitespace-pre-line">{p.wa_body}</p> : <p className="text-muted">{p.wa_status ? 'Isi pesan dibuat saat dikirim.' : 'Belum ada. Sistem mengirimnya sendiri saat keadaan pesanannya cocok.'}</p>}
               {p.wa_error && <p className="mt-2 text-[13.5px] text-bad">{p.wa_error}</p>}
               {p.wa_body && p.wa_at && <p className="mt-2 text-[13px] text-muted">{tglJam(p.wa_at)}. Balasannya ditangani ChatGerCep.</p>}
             </div>

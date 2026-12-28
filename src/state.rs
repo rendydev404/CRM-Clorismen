@@ -9,6 +9,8 @@ type LastSync = (Instant, Result<(), crate::chatgercep::Rejected>);
 pub struct AppState {
     pub db: PgPool,
     pub cfg: Arc<Config>,
+    /// Database ERP, dibaca saja.
+    pub erp: Option<sqlx::MySqlPool>,
     pub http: reqwest::Client,
     pub login_tries: Arc<Mutex<HashMap<String, (u32, Instant)>>>,
     /// Hitungan kata sandi (19 MB per hitungan) dan pembacaan berkas dibatasi jumlahnya sekaligus.
@@ -22,14 +24,15 @@ impl AppState {
     pub async fn connect(cfg: Config) -> anyhow::Result<Self> {
         let opts = PgConnectOptions::from_str(&cfg.database_url)?.options([("statement_timeout", "20000")]);
         let db = pool(10).min_connections(1).connect_with(opts).await?;
-        Self::new(cfg, db)
+        let erp = match &cfg.erp_url { Some(u) => Some(crate::erp::connect(u).await?), None => None };
+        Ok(Self { erp, ..Self::new(cfg, db)? })
     }
 
     pub fn new(cfg: Config, db: PgPool) -> anyhow::Result<Self> {
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let http = reqwest::Client::builder().timeout(Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build()?;
-        Ok(Self { db, cfg: Arc::new(cfg), http, login_tries: Arc::default(), hashing: Arc::new(Semaphore::new(4)), heavy: Arc::new(Semaphore::new(2)), chat_sync: Arc::default() })
+        Ok(Self { db, erp: None, cfg: Arc::new(cfg), http, login_tries: Arc::default(), hashing: Arc::new(Semaphore::new(4)), heavy: Arc::new(Semaphore::new(2)), chat_sync: Arc::default() })
     }
 
     pub async fn for_test(p: PgPool, cfg: Config) -> Self {

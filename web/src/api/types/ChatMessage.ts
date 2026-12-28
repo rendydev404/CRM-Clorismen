@@ -2,6 +2,6 @@
 
 export type ChatMessage = { id: number, 
 /**
- * "customer" | "ai" | "admin" | "crm" (pesan pertama dari CRM)
+ * "customer" | "ai" | "admin" | "crm" (pesan otomatis dari CRM)
  */
 by: string, text: string, error: string | null, at: string, };

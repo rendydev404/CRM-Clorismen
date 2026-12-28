@@ -7,6 +7,9 @@ export const FIELDS: Record<string, [string, string]> = {
   no_pesanan: ['Nomor pesanan', '2612270ABC'],
   total: ['Total pesanan', 'Rp 149.000'],
   kota: ['Kota', 'Bandung'],
+  kurir: ['Kurir', 'J&T Express'],
+  resi: ['Nomor resi', 'JX0123456789'],
+  lacak: ['Link lacak paket', 'https://cekresi.com/?noresi=JX0123456789'],
 }
 
 /** Banyaknya {{1}}, {{2}}, … di teks template. null bila penomorannya bolong atau bukan angka. Sama dengan placeholders() di src/templates.rs. */

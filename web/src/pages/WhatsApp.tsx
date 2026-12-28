@@ -7,12 +7,18 @@ import { useMe } from '@/api/me'
 import type { WaLimitsInput } from '@/api/types/WaLimitsInput'
 import type { WaPage } from '@/api/types/WaPage'
 import type { WaRow } from '@/api/types/WaRow'
+import type { WaRule } from '@/api/types/WaRule'
+import type { WaRuleInput } from '@/api/types/WaRuleInput'
 import type { WaSender } from '@/api/types/WaSender'
 import type { WaSettings } from '@/api/types/WaSettings'
+import type { WaTemplate } from '@/api/types/WaTemplate'
+import type { WaTestInput } from '@/api/types/WaTestInput'
 import { PageTitle } from '@/app/Shell'
 import { angka, CHANNEL, rp, tglJam } from '@/lib/format'
+import { KIND, kindLabel } from '@/lib/rules'
+import { FIELDS } from '@/lib/template'
 import { waRoute } from '@/router'
-import { Button, Card, cx, Dialog, Empty, ErrorBox, Field, Input, Pager, Skeleton, WaChip } from '@/ui'
+import { Button, Card, cx, Dialog, Empty, ErrorBox, Field, Input, Pager, Select, Skeleton, Switch, WaChip } from '@/ui'
 import { Search } from '@/ui/Search'
 import { Bubble } from './Templates'
 
@@ -34,9 +40,10 @@ export default function WhatsApp() {
   if (!d) return <Skeleton />
   return (
     <>
-      <PageTitle title="Pesan pertama" note="Satu pesan WhatsApp resmi per customer. Setelah customer membalas, ChatGerCep yang melanjutkan." />
+      <PageTitle title="Pesan otomatis" note="Sistem memilih pesan untuk tiap customer dari keadaan pesanannya. Balasannya dijawab AI ChatGerCep." />
       <div className="grid gap-5">
         <State d={d} />
+        <Rules d={d} />
         <Card>
           <div className="flex flex-col gap-3 p-3 xl:flex-row xl:items-center xl:justify-between">
             <nav aria-label="Status pesan" data-tour="wa-list" className="flex gap-1 overflow-x-auto [scrollbar-width:none]">
@@ -49,7 +56,7 @@ export default function WhatsApp() {
             <Search value={s.q} onChange={(v) => navigate({ search: { ...s, q: v, page: undefined }, replace: true })} label="Cari nama atau nomor HP" />
           </div>
           {d.rows.length === 0 ? (
-            <Empty title={s.q ? 'Tidak ada yang cocok' : 'Belum ada pesan di sini'}>{!s.q && 'Pesan dijadwalkan saat data diimpor, bila pilihan kirimnya dicentang.'}</Empty>
+            <Empty title={s.q ? 'Tidak ada yang cocok' : 'Belum ada pesan di sini'}>{!s.q && 'Pesan masuk sendiri begitu ada customer yang keadaannya cocok.'}</Empty>
           ) : (
             <ul className={cx(q.isPlaceholderData && 'opacity-60')}>
               {d.rows.map((r) => (
@@ -78,6 +85,7 @@ function Message({ r }: { r: WaRow }) {
         </span>
       </div>
       <div className="min-w-0 text-[13.5px]">
+        <p className="font-semibold">{kindLabel(r.kind)}</p>
         {r.body && <p className="line-clamp-2">{r.body}</p>}
         {r.error && <p className="text-bad">{r.error}</p>}
       </div>
@@ -101,11 +109,13 @@ function State({ d }: { d: WaPage }) {
   const admin = useMe().role === 'admin'
   const [limits, setLimits] = useState(false)
   const [test, setTest] = useState(false)
+  const ready = d.rules.filter((r) => r.enabled && !r.problem)
   const toggle = useMutation({ mutationFn: () => api.put<WaSettings>('/wa/enabled', { enabled: !s.enabled }), onSuccess: (r) => toast.success(r.enabled ? 'Pengiriman dinyalakan.' : 'Pengiriman dimatikan.'), onError: (e) => toast.error(e.message) })
+  const website = useMutation({ mutationFn: (on: boolean) => api.put('/wa/website', { website: on }), onError: (e) => toast.error(e.message) })
   const sender = useQuery({ queryKey: ['wa-sender'], queryFn: ({ signal }) => api.get<WaSender | null>('/wa/sender', undefined, signal), enabled: d.connected, staleTime: 60_000, retry: false }).data
-  const todo = !d.connected ? 'API key SendWia belum dipasang di server.' : !d.template ? 'Pilih template pesannya dulu.' : null
+  const todo = !d.connected ? 'API key SendWia belum dipasang di server.' : !ready.length ? 'Belum ada jenis pesan yang siap. Pilih templatenya di bawah.' : null
   return (
-    <section className="card grid lg:grid-cols-[1fr_1.15fr]" data-tour="wa">
+    <section className="card grid lg:grid-cols-2" data-tour="wa">
       <div className="flex flex-col items-start gap-3 p-4 sm:p-5">
         <h2 className="flex items-center gap-2.5 text-[17px]">
           <i className={cx('size-2.5 rounded-full', s.enabled ? 'bg-(--ok)' : 'bg-muted/50')} />
@@ -134,21 +144,73 @@ function State({ d }: { d: WaPage }) {
                 {s.enabled ? 'Matikan' : 'Nyalakan pengiriman'}
               </Button>
             )}
-            <Link to="/template" className={cx('btn', !d.template && 'btn-main')}>
-              {d.template ? 'Ganti template' : 'Pilih template'}
-            </Link>
             <Button onClick={() => setLimits(true)}>Jam dan batas</Button>
             {!todo && <Button onClick={() => setTest(true)}>Kirim tes</Button>}
           </div>
         )}
       </div>
-      <div className="border-t p-4 sm:p-5 lg:border-t-0 lg:border-l">
-        <h3 className="mb-2 text-[13.5px] font-semibold text-muted">{d.template ? `Contoh pesan, template ${d.template.name}` : 'Contoh pesan'}</h3>
-        {d.template ? <Bubble body={d.template.body} footer={d.template.footer} params={d.template.params} /> : <p className="text-muted">Belum ada template yang dipilih.</p>}
+      <div className="grid content-start gap-3 border-t p-4 text-[14px] sm:p-5 lg:border-t-0 lg:border-l">
+        <h3 className="text-[13.5px] font-semibold text-muted">Supaya customer tidak terganggu</h3>
+        <ul className="grid list-disc gap-1.5 pl-5 text-muted">
+          <li>Satu orang paling banyak satu pesan per hari.</li>
+          <li>Satu jenis pesan hanya sekali untuk pesanan yang sama.</li>
+          <li>Yang membalas STOP tidak dikirimi lagi.</li>
+        </ul>
+        <div className="flex items-start gap-3 border-t pt-3">
+          <Switch on={s.website} label="Kirim juga ke pembeli website" busy={!admin || website.isPending} onChange={(on) => website.mutate(on)} />
+          <span>
+            <span className="block font-semibold">Kirim juga ke pembeli website</span>
+            <span className="text-[13px] text-muted">ERP sudah mengirimi mereka. Nyalakan hanya setelah pesan otomatis di ERP dimatikan, supaya tidak dobel.</span>
+          </span>
+        </div>
       </div>
       {limits && <Limits s={s} onClose={() => setLimits(false)} />}
-      {test && <Test onClose={() => setTest(false)} />}
+      {test && <Test rules={ready} onClose={() => setTest(false)} />}
     </section>
+  )
+}
+
+/** Empat jenis pesan. Semuanya aktif bersamaan; sistem yang memilih. */
+function Rules({ d }: { d: WaPage }) {
+  const admin = useMe().role === 'admin'
+  const list = useQuery({ queryKey: ['templates'], queryFn: ({ signal }) => api.get<WaTemplate[]>('/wa/templates', undefined, signal) }).data ?? []
+  const save = useMutation({ mutationFn: ({ kind, ...p }: WaRuleInput & { kind: string }) => api.put(`/wa/rules/${kind}`, p), onError: (e) => toast.error(e.message) })
+  // Yang belum disetujui Meta atau penandanya belum diisi tidak bisa dipilih.
+  const usable = list.filter((t) => t.status === 'APPROVED' && t.sendable && t.params.every((p) => FIELDS[p]))
+  return (
+    <ul className="grid gap-5 md:grid-cols-2" data-tour="wa-rules">
+      {d.rules.map((r) => (
+        <li key={r.kind} className="card flex flex-col">
+          <div className="flex items-start gap-4 p-4 pb-3 sm:px-5">
+            <div className="min-w-0 flex-1">
+              <h2 className="text-[15px]">{kindLabel(r.kind)}</h2>
+              <p className="text-[13px] text-muted">{KIND[r.kind]?.when}</p>
+            </div>
+            <Switch on={r.enabled} label={`Pesan ${kindLabel(r.kind)}`} busy={!admin || (save.isPending && save.variables.kind === r.kind)} onChange={(enabled) => save.mutate({ kind: r.kind, enabled })} />
+          </div>
+          <div className={cx('flex-1 px-4 sm:px-5', !r.enabled && 'opacity-55')}>
+            {r.template ? <Bubble body={r.template.body} footer={r.template.footer} params={r.template.params} /> : <p className="rounded-lg bg-(--warn-soft) px-3.5 py-2.5 text-[13.5px] text-warn">{r.problem} Pesan jenis ini belum dikirim.</p>}
+            {r.template && r.problem && <p className="mt-2 text-[13px] text-bad">{r.problem}</p>}
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t p-3 sm:px-5">
+            {admin && (
+              <Select aria-label={`Template untuk ${kindLabel(r.kind)}`} className="min-w-0 flex-1 basis-56" value={r.template?.id ?? ''} disabled={save.isPending} onChange={(e) => save.mutate({ kind: r.kind, template_id: Number(e.target.value) })}>
+                {!r.template && <option value="">Pilih template</option>}
+                {r.template && !usable.some((t) => t.id === r.template!.id) && <option value={r.template.id}>{r.template.name}</option>}
+                {usable.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+            <span className="num text-[13px] text-muted">
+              {angka(r.waiting)} menunggu, {angka(r.sent)} terkirim
+            </span>
+          </div>
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -187,9 +249,10 @@ function Limits({ s, onClose }: { s: WaSettings; onClose: () => void }) {
   )
 }
 
-function Test({ onClose }: { onClose: () => void }) {
+function Test({ rules, onClose }: { rules: WaRule[]; onClose: () => void }) {
   const [phone, setPhone] = useState('')
-  const send = useMutation({ mutationFn: () => api.post('/wa/test', { phone }), onSuccess: () => (toast.success('Pesan tes terkirim. Cek WhatsApp Anda.'), onClose()) })
+  const [kind, setKind] = useState(rules[0]?.kind ?? '')
+  const send = useMutation({ mutationFn: () => api.post('/wa/test', { phone, kind } satisfies WaTestInput), onSuccess: () => (toast.success('Pesan tes terkirim. Cek WhatsApp Anda.'), onClose()) })
   return (
     <Dialog title="Kirim tes ke nomor sendiri" onClose={onClose}>
       <form
@@ -199,6 +262,17 @@ function Test({ onClose }: { onClose: () => void }) {
           send.mutate()
         }}
       >
+        <Field label="Jenis pesan">
+          {(x) => (
+            <Select value={kind} onChange={(e) => setKind(e.target.value)} {...x}>
+              {rules.map((r) => (
+                <option key={r.kind} value={r.kind}>
+                  {kindLabel(r.kind)}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
         <Field label="Nomor WhatsApp" error={send.error?.message} hint="Memakai data contoh dan tidak masuk riwayat customer. Biayanya tetap dipotong dari saldo SendWia.">
           {(x) => <Input required inputMode="tel" placeholder="0812…" value={phone} onChange={(e) => setPhone(e.target.value)} {...x} />}
         </Field>

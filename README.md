@@ -1,6 +1,6 @@
 # CRM Clorismen
 
-Pelanggan belanja di Shopee, TikTok Shop, atau toko lain → berkas CSV/XLSX diimpor ke CRM → pelanggan baru menerima satu pesan WhatsApp pertama dari nomor resmi Meta di SendWia → balasan dan percakapan selanjutnya ditangani ChatGerCep.
+Pesanan dari ERP masuk sendiri tiap menit (berkas CSV/XLSX dari toko lain bisa diimpor) → sistem memilih pesan untuk tiap customer dari keadaan pesanannya → dikirim dari nomor resmi Meta di SendWia → balasannya dijawab ChatGerCep, dan bisa dibaca serta dibalas di layar Chat.
 
 Satu binary Rust (axum, sqlx) yang sudah memuat tampilan React, dan satu PostgreSQL 18.
 
@@ -21,7 +21,11 @@ Mengubah tampilan: biarkan server menyala, lalu `pnpm dev` di folder `web` dan b
 1. Isi `SENDWIA_API_KEY` dan `SENDWIA_ACCOUNT` di `.env` (lihat `.env.example`), lalu nyalakan ulang server. Template diambil otomatis dari SendWia tiap 10 menit, dan admin mengelolanya di menu Template.
 2. Di server produksi isi `SENDWIA_KIRIM=true`. Selain itu antrean tidak pernah mengirim, supaya data contoh tidak sampai ke orang sungguhan. "Kirim tes" tetap bisa.
 3. Di SendWia, tambahkan webhook `<PUBLIC_URL>/api/webhooks/sendwia` untuk nomor itu dengan event `message.status`, `message.failed`, dan `contact.opted_out`, lalu isi rahasianya di `SENDWIA_WEBHOOK_SECRET`. Tanpa webhook pesan tetap terkirim, tetapi status sampai, dibaca, dan balasan STOP tidak masuk. Webhook ChatGerCep yang sudah ada jangan dihapus.
-4. Di menu Pesan pertama: kirim tes ke nomor sendiri, baru nyalakan pengirimannya.
+4. Di menu Pesan otomatis: kirim tes ke nomor sendiri, baru nyalakan pengirimannya.
+
+## Pesan otomatis dan ERP
+
+`src/rules.rs` memuat empat jenis pesan (belum dibayar, barang dikirim, terima kasih, ajakan beli lagi) beserta syaratnya; keterangannya di layar ada di `web/src/lib/rules.ts`. `src/erp.rs` membaca pesanan yang berubah dari database ERP dengan akun baca-saja (`ERP_DATABASE_URL`). Nomor yang disensor toko dilewati. Ujinya butuh MySQL kosong: isi `ERP_TEST_URL`, tanpa itu dilewati.
 
 ## Layar Chat
 
@@ -48,8 +52,9 @@ $env:DATABASE_URL = "postgres://postgres@127.0.0.1:55442/crm_clorismen"; cargo t
 | Folder | Isi |
 | --- | --- |
 | `src/imports` | Membaca berkas, mengenali kolom, menyimpan, membatalkan |
-| `src/wa.rs` | Antrean dan pengiriman pesan pertama, webhook status |
+| `src/wa.rs` | Antrean dan pengiriman pesan, webhook status |
 | `src/templates.rs`, `src/sendwia.rs` | Template dan sambungan ke SendWia |
+| `src/rules.rs`, `src/erp.rs` | Pemilihan pesan otomatis, pesanan dari ERP |
 | `src/chat.rs`, `src/chatgercep.rs` | Layar Chat dan sambungan ke ChatGerCep |
 | `src/customers.rs`, `src/home.rs` | Pelanggan dan Beranda |
 | `migrations` | Skema database, dipasang server saat menyala |

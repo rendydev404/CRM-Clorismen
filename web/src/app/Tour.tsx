@@ -19,14 +19,16 @@ const STEPS: Step[] = [
   { path: '/', at: ['menu', 'menu-button'], title: 'Semua fitur ada di menu', text: 'Pindah halaman dari sini. Angka merah menandai yang perlu Anda lihat, misalnya chat yang belum dibalas.', other: { 'menu-button': { title: 'Semua fitur ada di menu', text: 'Tekan tombol ini untuk pindah halaman. Angka merah di menu menandai yang perlu Anda lihat, misalnya chat yang belum dibalas.' } } },
   { path: '/', at: ['home', 'home-start'], title: 'Ringkasan di Beranda', text: 'Jumlah customer serta pesan yang menunggu, terkirim, dan gagal. Klik angkanya untuk melihat rinciannya.', other: { 'home-start': { title: 'Mulai dari tiga langkah ini', text: 'Setelah data pertama masuk, halaman ini berganti menjadi ringkasan belanja customer dan pesan WhatsApp.' } } },
   { path: '/', at: ['find'], title: 'Cari customer dari halaman mana pun', text: 'Ketik nama atau nomor HP, lalu tekan Cari. Nomor 0812 dan +62 812 dianggap sama.' },
-  { path: '/impor', at: ['import'], title: 'Masukkan data customer', text: 'Unggah berkas pesanan dari toko, CSV atau Excel. Kolomnya dikenali otomatis, dan Anda memeriksa hasilnya sebelum disimpan.' },
+  { path: '/impor', at: ['erp', 'import'], title: 'Data customer masuk sendiri', text: 'Pesanan dari ERP disalin tiap menit, jadi customer baru langsung tercatat tanpa diunggah.', other: { import: { title: 'Masukkan data customer', text: 'Unggah berkas pesanan dari toko, CSV atau Excel. Kolomnya dikenali otomatis, dan Anda memeriksa hasilnya sebelum disimpan.' } } },
+  { path: '/impor', at: ['import'], title: 'Tambah data dari berkas', text: 'Unggah berkas pesanan dari toko, CSV atau Excel. Kolomnya dikenali otomatis, dan Anda memeriksa hasilnya sebelum disimpan.' },
   { path: '/impor', at: ['import-history'], title: 'Salah unggah bisa dibatalkan', text: 'Setiap impor tercatat di sini. Admin bisa membatalkannya, dan data dari berkas lain tetap aman.' },
   { path: '/customer', at: ['customers'], title: 'Customer dikelompokkan otomatis', text: 'Aktif: beli dalam 30 hari terakhir. Perlu disapa: terakhir beli 31 sampai 90 hari lalu. Lama tidak beli: lebih dari 90 hari.' },
-  { path: '/whatsapp', at: ['wa'], title: 'Pesan pertama dari nomor resmi', text: 'CRM mengirim satu WhatsApp ke tiap customer baru lewat jalur resmi Meta, bertahap pada jam kirim. Admin menyalakan dan mematikannya di sini.' },
+  { path: '/whatsapp', at: ['wa'], title: 'Pesan otomatis dari nomor resmi', text: 'CRM mengirim WhatsApp lewat jalur resmi Meta, bertahap pada jam kirim. Admin menyalakan dan mematikan semuanya di sini.' },
+  { path: '/whatsapp', at: ['wa-rules'], title: 'Sistem yang memilih pesannya', text: 'Empat jenis pesan aktif bersamaan. Tiap customer dikirimi yang cocok dengan keadaan pesanannya, dan tiap jenis bisa dimatikan.' },
   { path: '/whatsapp', at: ['wa-list'], title: 'Pantau setiap pesan', text: 'Lihat mana yang masih menunggu, sudah terkirim, dibaca, atau gagal beserta alasannya.' },
   { path: '/chat', at: ['chat-list'], title: 'Balasan customer masuk ke sini', text: 'AI ChatGerCep menjawabnya otomatis. Yang belum dijawab siapa pun dikumpulkan di Perlu dibalas.' },
   { path: '/chat', at: ['chat-thread', 'chat-room', 'chat-list'], open: 'chat-list', title: 'Balas sendiri, atau ambil alih', text: 'Buka satu chat untuk membaca riwayat dan membalas. AI berhenti 1 jam setelah Anda membalas, atau 24 jam bila Anda menekan Ambil alih.' },
-  { path: '/template', at: ['template', 'template-empty'], title: 'Template yang disetujui Meta', text: 'Pesan pertama hanya bisa memakai teks yang sudah disetujui Meta. Admin memilih yang dipakai, serta menambah, mengubah, dan menghapusnya.' },
+  { path: '/template', at: ['template', 'template-empty'], title: 'Template yang disetujui Meta', text: 'Pesan otomatis hanya bisa memakai teks yang sudah disetujui Meta. Admin bisa menambah, mengubah, dan menghapusnya.' },
   { path: '/pengguna', at: ['users'], admin: true, title: 'Tambahkan tim Anda', text: 'CS bisa mengimpor data, melihat customer, dan membalas chat. Admin juga mengatur template, pengiriman, dan akun.' },
   { path: '/', at: ['help'], title: 'Panduan ini selalu ada di sini', text: 'Tekan tombol ini kapan saja untuk mengulang tur, atau hanya untuk halaman yang sedang dibuka.' },
 ]
@@ -50,7 +52,7 @@ export default function Tour({ mode, setMode }: { mode: TourMode; setMode: (m: T
   if (mode === 'hello')
     return (
       <Dialog title={`Selamat datang, ${me.name}`} onClose={close}>
-        <p className="text-[14.5px] text-muted">CRM ini menyimpan data customer, mengirim pesan WhatsApp pertama, dan mengumpulkan semua balasannya. Lihat isinya sebentar lewat tur {steps.length} langkah.</p>
+        <p className="text-[14.5px] text-muted">CRM ini menyimpan data customer, mengirim pesan WhatsApp otomatis, dan mengumpulkan semua balasannya. Lihat isinya sebentar lewat tur {steps.length} langkah.</p>
         <div className="mt-6 flex flex-wrap justify-end gap-2">
           <Button onClick={close}>Nanti saja</Button>
           <Button tone="main" autoFocus onClick={() => setMode('all')}>

@@ -1,5 +1,5 @@
-//! Template pesan pertama: disinkron dari SendWia, dan bisa ditambah, diubah, serta dihapus admin dari CRM.
-use crate::{auth::{Admin, User}, config::SendWia, error::{ApiResult, AppError, Fields}, sendwia::{self, Rejected}, state::AppState, wa};
+//! Template pesan otomatis: disinkron dari SendWia, dan bisa ditambah, diubah, serta dihapus admin dari CRM.
+use crate::{auth::{Admin, User}, config::SendWia, error::{ApiResult, AppError, Fields}, rules, sendwia::{self, Rejected}, state::AppState};
 use axum::{Json, Router, extract::{Path, State}, http::StatusCode, routing::{get, post, put}};
 use chrono::{DateTime, Utc};
 use reqwest::Method;
@@ -9,8 +9,9 @@ use sqlx::{PgPool, types::Json as Jsonb};
 use ts_rs::TS;
 
 /// Data yang bisa mengisi {{1}}, {{2}}, … beserta contohnya. Contoh ikut dikirim ke Meta saat template diajukan.
-pub const FIELDS: [(&str, &str); 7] = [
+pub const FIELDS: [(&str, &str); 10] = [
     ("nama", "Budi"), ("nama_lengkap", "Budi Santoso"), ("toko", "Shopee"), ("produk", "Brightening Serum"), ("no_pesanan", "2612270ABC"), ("total", "Rp 149.000"), ("kota", "Bandung"),
+    ("kurir", "J&T Express"), ("resi", "JX0123456789"), ("lacak", "https://cekresi.com/?noresi=JX0123456789"),
 ];
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, TS)]
@@ -36,7 +37,7 @@ impl WaTemplate {
         if self.status != "APPROVED" {
             Some("Template ini belum disetujui Meta.")
         } else if !self.sendable {
-            Some("Template ini memakai gambar atau tombol khusus, yang tidak didukung untuk pesan pertama.")
+            Some("Template ini memakai gambar atau tombol khusus, yang tidak didukung untuk pesan otomatis.")
         } else if placeholders(&self.body) != Some(self.params.len()) || self.params.iter().any(|p| !known(p)) {
             Some("Pilih isi untuk setiap penanda di template ini dulu.")
         } else {
@@ -84,8 +85,17 @@ pub fn render(body: &str, vars: &[String]) -> String {
 fn guess(position: usize, example: &str) -> &'static str {
     let e = example.trim();
     let digits = e.chars().filter(char::is_ascii_digit).count();
-    if e.contains('@') || e.contains("://") {
+    let first = e.split(' ').next().unwrap_or_default();
+    if e.contains('@') {
         ""
+    } else if e.contains("://") && e.contains("lacak") {
+        "lacak"
+    } else if e.contains("://") {
+        ""
+    } else if ["JNE", "JNT", "J&T", "SICEPAT"].contains(&first.to_uppercase().as_str()) {
+        "kurir"
+    } else if digits >= 8 && e.len() >= 10 && e.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) {
+        "resi"
     } else if e.starts_with("Rp") {
         "total"
     } else if e.starts_with("INV") && digits >= 4 {
@@ -108,7 +118,8 @@ async fn upsert(db: &PgPool, t: &sendwia::Template, params: Option<&[String]>) -
     // Pilihan admin tidak ditimpa sinkronisasi, kecuali jumlah penandanya memang berubah.
     sqlx::query_as(sqlx::AssertSqlSafe(format!("insert into wa_templates as w (sendwia_id, name, language, category, body, footer, status, reason, sendable, params) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, coalesce($10, $11))
         on conflict (sendwia_id) do update set name = excluded.name, language = excluded.language, category = excluded.category, body = excluded.body, footer = excluded.footer, status = excluded.status, reason = excluded.reason, sendable = excluded.sendable,
-            params = case when $10::jsonb is null and jsonb_array_length(w.params) = jsonb_array_length(excluded.params) then w.params else excluded.params end, updated_at = now()
+            params = case when $10::jsonb is null and jsonb_array_length(w.params) = jsonb_array_length(excluded.params)
+                then (select coalesce(jsonb_agg(coalesce(nullif(w.params ->> i, ''), excluded.params ->> i) order by i), '[]') from generate_series(0, jsonb_array_length(w.params) - 1) i) else excluded.params end, updated_at = now()
         returning {COLS}")))
         .bind(t.id).bind(t.meta_name.as_deref().unwrap_or(&t.name)).bind(t.language.as_deref().unwrap_or("id")).bind(t.category.as_deref().unwrap_or("MARKETING").to_uppercase())
         .bind(&body).bind(t.footer.as_deref().unwrap_or_default()).bind(t.status.as_deref().unwrap_or("PENDING").to_uppercase()).bind(&t.rejection_reason).bind(sendable)
@@ -132,13 +143,14 @@ pub async fn sync(st: &AppState, sw: &SendWia) -> ApiResult<()> {
         let ids: Vec<i64> = list.iter().map(|t| t.id).collect();
         sqlx::query("delete from wa_templates where sendwia_id <> all($1) and updated_at < now() - interval '1 minute'").bind(ids).execute(&st.db).await?;
     }
+    rules::assign(&st.db).await?;
     Ok(())
 }
 
 fn account(st: &AppState) -> ApiResult<&SendWia> {
     st.cfg.wa.as_ref().ok_or_else(|| AppError::bad("API key SendWia belum dipasang di server."))
 }
-async fn all(db: &PgPool) -> sqlx::Result<Vec<WaTemplate>> {
+pub async fn all(db: &PgPool) -> sqlx::Result<Vec<WaTemplate>> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!("select {COLS} from wa_templates order by status <> 'APPROVED', name, id"))).fetch_all(db).await
 }
 async fn list(_: User, State(st): State<AppState>) -> ApiResult<Json<Vec<WaTemplate>>> {
@@ -219,7 +231,7 @@ async fn update(_: Admin, State(st): State<AppState>, Path(id): Path<i64>, Json(
     let old = find(&st.db, id).await?.ok_or(AppError::NotFound)?;
     t.name = old.name.clone();
     if t.body.trim().replace("\r\n", "\n") == old.body && t.footer.trim() == old.footer && t.category == old.category {
-        if placeholders(&old.body) != Some(t.params.len()) || t.params.iter().any(|p| !p.is_empty() && !known(p)) || wa::settings(&st.db).await?.template_id == id && t.params.iter().any(|p| p.is_empty()) {
+        if placeholders(&old.body) != Some(t.params.len()) || t.params.iter().any(|p| !p.is_empty() && !known(p)) || t.params.iter().any(|p| p.is_empty()) && !rules::users(&st.db, id).await?.is_empty() {
             return Err(AppError::field("params", "Pilih isi untuk setiap penanda di teks."));
         }
         sqlx::query("update wa_templates set params = $2 where id = $1").bind(id).bind(Jsonb(&t.params)).execute(&st.db).await?;
@@ -234,8 +246,8 @@ async fn update(_: Admin, State(st): State<AppState>, Path(id): Path<i64>, Json(
 /// Dihapus juga di SendWia dan Meta.
 async fn remove(_: Admin, State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
     let t = find(&st.db, id).await?.ok_or(AppError::NotFound)?;
-    if wa::settings(&st.db).await?.template_id == id {
-        return Err(AppError::conflict("Template ini sedang dipakai untuk pesan pertama. Pilih template lain dulu, baru hapus yang ini."));
+    if !rules::users(&st.db, id).await?.is_empty() {
+        return Err(AppError::conflict("Template ini sedang dipakai pesan otomatis. Pilih template lain dulu di menu Pesan otomatis, baru hapus yang ini."));
     }
     match sendwia::call(&st.http, account(&st)?, Method::DELETE, &format!("/templates/{}", t.sendwia_id), None, None).await {
         Ok(_) => {}
@@ -246,21 +258,11 @@ async fn remove(_: Admin, State(st): State<AppState>, Path(id): Path<i64>) -> Ap
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn choose(_: Admin, State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
-    let t = find(&st.db, id).await?.ok_or(AppError::NotFound)?;
-    if let Some(p) = t.problem() {
-        return Err(AppError::bad(p));
-    }
-    wa::merge(&st.db, json!({"template_id": id})).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/wa/templates", get(list).post(create))
         .route("/wa/templates/sync", post(refresh))
         .route("/wa/templates/{id}", put(update).delete(remove))
-        .route("/wa/templates/{id}/use", post(choose))
 }
 
 #[cfg(test)]
@@ -278,7 +280,8 @@ mod tests {
     #[test]
     fn tebakan_isi_dan_nama_versi() {
         let ex = ["Rina", "INV-20261221-0012", "Rp 149.000", "JNE REG", "rina@gmail.com", "https://clorismen.co.id/lacak"];
-        assert_eq!(ex.iter().enumerate().map(|(i, e)| guess(i, e)).collect::<Vec<_>>(), ["nama", "no_pesanan", "total", "", "", ""]);
+        assert_eq!(ex.iter().enumerate().map(|(i, e)| guess(i, e)).collect::<Vec<_>>(), ["nama", "no_pesanan", "total", "kurir", "", "lacak"]);
+        assert_eq!([guess(3, "JP1234567890"), guess(2, "Serum Brightening 30ml"), guess(4, "https://clorismen.co.id/member")], ["resi", "", ""]);
         assert_eq!(next_name("halo", &["halo".into()]), "halo_v2");
         assert_eq!(next_name("halo_v2", &["halo".into(), "halo_v2".into(), "halo_v3".into()]), "halo_v4");
         assert_eq!(next_name("_v2", &[]), "_v2_v2");

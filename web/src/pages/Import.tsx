@@ -1,13 +1,14 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { FileSpreadsheet } from 'lucide-react'
+import { FileSpreadsheet, RefreshCw } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { api } from '@/api/client'
 import { useMe } from '@/api/me'
+import type { ErpState } from '@/api/types/ErpState'
 import type { ImportRow } from '@/api/types/ImportRow'
 import { PageTitle } from '@/app/Shell'
-import { angka, CHANNEL, tglJam } from '@/lib/format'
+import { angka, CHANNEL, jam, tglJam } from '@/lib/format'
 import { Button, Card, Chip, Confirm, cx, Empty, ErrorBox, Skeleton } from '@/ui'
 
 export default function Import() {
@@ -27,6 +28,7 @@ export default function Import() {
     <>
       <PageTitle title="Impor data customer" note="Nama, nomor HP, dan riwayat belanja customer diambil dari berkas pesanan Shopee, TikTok Shop, Lazada, website, atau sheet WhatsApp Retail dan Seller." />
       <div className="grid gap-5">
+        <Erp />
         <div
           data-tour="import"
           onDragOver={(e) => (e.preventDefault(), setOver(true))}
@@ -52,6 +54,32 @@ export default function Import() {
         </div>
       </div>
     </>
+  )
+}
+
+/** Pesanan yang masuk sendiri dari ERP. */
+function Erp() {
+  const q = useQuery({ queryKey: ['erp'], queryFn: ({ signal }) => api.get<ErpState>('/erp', undefined, signal), refetchInterval: 30_000 })
+  const e = q.data
+  if (q.isPending) return <section className="card" data-tour="erp"><Skeleton rows={2} /></section>
+  if (!e?.connected) return null
+  return (
+    <section className="card flex flex-wrap items-center gap-4 p-4 sm:p-5" data-tour="erp">
+      <span className="tile">
+        <RefreshCw size={21} strokeWidth={1.8} />
+      </span>
+      <div className="min-w-0 flex-1 basis-72">
+        <h2 className="text-[15px]">Data dari ERP masuk otomatis</h2>
+        {e.error ? (
+          <p className="text-[13.5px] font-medium text-bad">{e.error}</p>
+        ) : (
+          <p className="num text-[13.5px] text-muted">
+            {angka(e.customers)} customer dan {angka(e.orders)} pesanan. {e.at ? `Terakhir diperiksa pukul ${jam(e.at)}, tiap menit.` : 'Pembacaan pertama sedang berjalan.'}
+          </p>
+        )}
+        <p className="text-[13.5px] text-muted">Pesanan Shopee, TikTok Shop, dan Lazada yang nomor HP-nya disensor tidak ikut, karena orangnya tidak bisa dihubungi.</p>
+      </div>
+    </section>
   )
 }
 

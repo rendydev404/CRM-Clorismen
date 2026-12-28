@@ -8,6 +8,7 @@ import type { WaPage } from '@/api/types/WaPage'
 import type { WaTemplate } from '@/api/types/WaTemplate'
 import type { WaTemplateInput } from '@/api/types/WaTemplateInput'
 import { PageTitle } from '@/app/Shell'
+import { kindLabel } from '@/lib/rules'
 import { countVars, FIELDS, sample } from '@/lib/template'
 import { Button, Card, Chip, Confirm, cx, Dialog, Empty, ErrorBox, Field, Input, Select, Skeleton, Textarea } from '@/ui'
 
@@ -20,13 +21,12 @@ export default function Templates() {
   const [drop, setDrop] = useState<WaTemplate>()
   const q = useQuery({ queryKey: ['templates'], queryFn: ({ signal }) => api.get<WaTemplate[]>('/wa/templates', undefined, signal) })
   const wa = useQuery({ queryKey: ['wa', {}], queryFn: ({ signal }) => api.get<WaPage>('/wa', undefined, signal) })
-  const used = wa.data?.settings.template_id
+  const kinds = (id: number) => wa.data?.rules.filter((r) => r.template?.id === id).map((r) => kindLabel(r.kind)) ?? []
   const sync = useMutation({ mutationFn: () => api.post<WaTemplate[]>('/wa/templates/sync'), onSuccess: (r) => toast.success(`${r.length} template sudah sama dengan SendWia.`), onError: (e) => toast.error(e.message) })
-  const use = useMutation({ mutationFn: (t: WaTemplate) => api.post(`/wa/templates/${t.id}/use`), onSuccess: (_, t) => toast.success(`${t.name} dipakai untuk pesan pertama.`), onError: (e) => toast.error(e.message) })
   const remove = useMutation({ mutationFn: (t: WaTemplate) => api.delete(`/wa/templates/${t.id}`), onSuccess: () => toast.success('Template dihapus.'), onError: (e) => toast.error(e.message), onSettled: () => setDrop(undefined) })
   return (
     <>
-      <PageTitle title="Template" note="Template WhatsApp nomor resmi Clorismen, sama dengan yang ada di SendWia.">
+      <PageTitle title="Template" note="Teks yang disetujui Meta, sama dengan yang ada di SendWia. Kapan masing-masing dikirim diatur di menu Pesan otomatis.">
         {admin && (
           <>
             <Button busy={sync.isPending} onClick={() => sync.mutate()}>
@@ -55,14 +55,14 @@ export default function Templates() {
           {q.data.map((t, i) => {
             const [label, tone] = STATUS[t.status] ?? [t.status, 'info']
             const open = t.params.filter((p) => !FIELDS[p]).length
-            const ready = t.status === 'APPROVED' && t.sendable && open === 0
+            const used = kinds(t.id)
             return (
-              <li key={t.id} data-tour={i === 0 ? 'template' : undefined} className={cx('card flex flex-col', used === t.id && 'outline-2 outline-brand')}>
+              <li key={t.id} data-tour={i === 0 ? 'template' : undefined} className={cx('card flex flex-col', used.length > 0 && 'outline-2 outline-brand')}>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 p-4 pb-3 sm:px-5">
                   <h2 className="w-full text-[15px] [overflow-wrap:anywhere]">{t.name}</h2>
                   <Chip tone={tone}>{label}</Chip>
                   <Chip>{CATEGORY[t.category] ?? t.category}</Chip>
-                  {used === t.id && <Chip tone="info">Dipakai sekarang</Chip>}
+                  {used.length > 0 && <Chip tone="info">Dipakai: {used.join(', ')}</Chip>}
                 </div>
                 <div className="flex-1 px-4 sm:px-5">
                   {t.params.length > 0 && (
@@ -72,20 +72,15 @@ export default function Templates() {
                   )}
                   <Bubble body={t.body} footer={t.footer} params={t.params} />
                   {t.reason && <p className="mt-2 text-[13px] text-bad">{t.reason}</p>}
-                  {!t.sendable && <p className="mt-2 text-[13px] text-muted">Memakai gambar atau tombol khusus, jadi tidak bisa untuk pesan pertama.</p>}
+                  {!t.sendable && <p className="mt-2 text-[13px] text-muted">Memakai gambar atau tombol khusus, jadi tidak bisa untuk pesan otomatis.</p>}
                   {open > 0 && <p className="mt-2 text-[13px] text-muted">{open} penanda belum dipilih isinya. Data itu mungkin tidak ada di CRM.</p>}
                 </div>
                 {admin && (
                   <div className="mt-4 flex flex-wrap gap-2 border-t p-3 sm:px-5">
-                    {used !== t.id && ready && (
-                      <Button small busy={use.isPending && use.variables.id === t.id} onClick={() => use.mutate(t)}>
-                        Pakai
-                      </Button>
-                    )}
                     <Button small onClick={() => setEdit(t)}>
                       Ubah
                     </Button>
-                    {used !== t.id && (
+                    {used.length === 0 && (
                       <Button small tone="bad" className="ml-auto" onClick={() => setDrop(t)}>
                         Hapus
                       </Button>

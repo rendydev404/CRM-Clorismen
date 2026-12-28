@@ -18,7 +18,13 @@ jobs:
         env: { POSTGRES_HOST_AUTH_METHOD: trust }
         ports: ["5432:5432"]
         options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 20
+      erp:
+        image: mysql:9.7
+        env: { MYSQL_ALLOW_EMPTY_PASSWORD: "yes" }
+        ports: ["3306:3306"]
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1" --health-interval 3s --health-retries 40
     env:
+      ERP_TEST_URL: mysql://root@127.0.0.1:3306
       DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v7

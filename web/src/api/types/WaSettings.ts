@@ -6,9 +6,9 @@ export type WaSettings = {
  */
 enabled: boolean, 
 /**
- * Template yang dipakai (wa_templates.id). 0 = belum dipilih.
+ * CRM juga mengirim ke pembeli website. Bawaannya mati, karena ERP sudah mengirimi mereka.
  */
-template_id: number, daily_limit: number, 
+website: boolean, daily_limit: number, 
 /**
  * Jam kirim WIB: start_hour <= jam < end_hour.
  */

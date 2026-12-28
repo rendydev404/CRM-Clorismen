@@ -241,7 +241,7 @@ async fn list(_: User, State(st): State<AppState>, Query(q): Query<ChatQuery>) -
 #[ts(export)]
 pub struct ChatMessage {
     pub id: i64,
-    /// "customer" | "ai" | "admin" | "crm" (pesan pertama dari CRM)
+    /// "customer" | "ai" | "admin" | "crm" (pesan otomatis dari CRM)
     pub by: String,
     pub text: String,
     pub error: Option<String>,
@@ -285,15 +285,14 @@ async fn thread(st: &AppState, id: i64, limit: i64) -> ApiResult<ChatThread> {
     let messages = sqlx::query_as::<_, ChatMessage>("select id, by, text, error, at from chat_messages where chat_id = $1 order by id desc limit $2").bind(id).bind(limit + 1).fetch_all(&st.db);
     let at = sqlx::query_scalar::<_, Option<DateTime<Utc>>>("select customer_at from chats where id = $1").bind(id).fetch_one(&st.db);
     let customer = sqlx::query_as::<_, ChatCustomer>("select c.id, c.orders_count, c.total_spent, c.last_order_at, (select summary from orders o where o.customer_id = c.id and not o.cancelled order by o.ordered_at desc, o.id desc limit 1) as last_summary from customers c where c.id = $1").bind(chat.customer_id).fetch_optional(&st.db);
-    let first = sqlx::query_as::<_, ChatMessage>("select 0::bigint as id, 'crm' as by, body as text, case when status = 'failed' then error end as error, sent_at as at from wa_messages where customer_id = $1 and sent_at is not null and body <> '' and status <> 'sending'").bind(chat.customer_id).fetch_optional(&st.db);
-    let (mut messages, at, customer, first) = tokio::try_join!(messages, at, customer, first)?;
+    let sent = sqlx::query_as::<_, ChatMessage>("select -id as id, 'crm' as by, body as text, case when status = 'failed' then error end as error, sent_at as at from wa_messages where customer_id = $1 and sent_at is not null and body <> '' and status <> 'sending'").bind(chat.customer_id).fetch_all(&st.db);
+    let (mut messages, at, customer, sent) = tokio::try_join!(messages, at, customer, sent)?;
     let more = messages.len() as i64 > limit;
     messages.truncate(limit as usize);
     messages.reverse();
-    if let Some(f) = first && (!more || messages.first().is_some_and(|m| m.at <= f.at)) {
-        let i = messages.partition_point(|m| m.at < f.at);
-        messages.insert(i, f);
-    }
+    let oldest = messages.first().map(|m| m.at);
+    messages.extend(sent.into_iter().filter(|s| !more || oldest.is_some_and(|o| o <= s.at)));
+    messages.sort_by_key(|m| m.at);
     let reply_until = at.map(|a| a + TimeDelta::hours(WINDOW_HOURS)).filter(|t| *t > Utc::now());
     Ok(ChatThread { chat, customer, messages, more, reply_until })
 }

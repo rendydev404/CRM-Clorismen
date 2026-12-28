@@ -17,7 +17,7 @@ const MENU = [
   { to: '/', label: 'Beranda', icon: Home },
   { to: '/impor', label: 'Impor data customer', icon: FileUp },
   { to: '/customer', label: 'Customer', icon: Users },
-  { to: '/whatsapp', label: 'Pesan pertama', icon: MessageCircle },
+  { to: '/whatsapp', label: 'Pesan otomatis', icon: MessageCircle },
   { to: '/chat', label: 'Chat', icon: MessagesSquare },
   { to: '/template', label: 'Template', icon: LayoutTemplate },
   { to: '/pengguna', label: 'Pengguna', icon: UserCog, admin: true },

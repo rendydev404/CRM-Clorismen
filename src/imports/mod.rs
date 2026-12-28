@@ -2,7 +2,7 @@
 pub mod parse;
 pub mod table;
 
-use crate::{auth::{Admin, User}, channel, error::{ApiResult, AppError}, state::AppState, wa};
+use crate::{auth::{Admin, User}, channel, error::{ApiResult, AppError}, phone, rules, state::AppState};
 use axum::{Json, Router, extract::{DefaultBodyLimit, Multipart, Path, State}, http::StatusCode, routing::{get, post}};
 use chrono::{DateTime, Utc};
 use parse::{Mapping, Parsed, ParsedOrder, Skipped};
@@ -113,7 +113,7 @@ pub struct Preview {
     pub cancelled: usize,
     pub customers_new: usize,
     pub customers_known: usize,
-    /// Pelanggan di berkas ini yang belum pernah dikirimi pesan pertama.
+    /// Pelanggan di berkas ini yang bisa dikirimi WhatsApp dan tidak minta berhenti.
     pub messages: i64,
     /// Pesanan tanpa tanggal: akan dicatat pada hari impor.
     pub undated: usize,
@@ -144,8 +144,8 @@ async fn preview(User(me): User, State(st): State<AppState>, Path(token): Path<U
     let nos: Vec<&str> = orders.iter().filter_map(|o| o.order_no.as_deref()).chain(cancelled.iter().map(String::as_str)).collect();
     let existing: HashSet<String> = sqlx::query_scalar::<_, String>("select order_no from orders where channel = $1 and order_no = any($2)").bind(&input.channel).bind(nos).fetch_all(&st.db).await?.into_iter().collect();
     let keys: Vec<&str> = orders.iter().map(|o| o.phone_key.as_str()).collect::<HashSet<_>>().into_iter().collect();
-    // true = tidak akan dikirimi: sudah pernah dijadwalkan atau minta tidak dihubungi.
-    let known: HashMap<String, bool> = sqlx::query_as::<_, (String, bool)>(sqlx::AssertSqlSafe(format!("select c.phone_key, c.opted_out or exists(select 1 from wa_messages w where w.customer_id = c.id and not ({})) from customers c where c.phone_key = any($1)", wa::REOPEN)))
+    // true = minta tidak dihubungi.
+    let known: HashMap<String, bool> = sqlx::query_as::<_, (String, bool)>("select c.phone_key, c.opted_out from customers c where c.phone_key = any($1)")
         .bind(&keys).fetch_all(&st.db).await?.into_iter().collect();
     let has = |n: &String| existing.contains(n);
     let real = orders.iter().filter(|o| o.order_no.is_some());
@@ -156,7 +156,7 @@ async fn preview(User(me): User, State(st): State<AppState>, Path(token): Path<U
         cancelled: cancelled.len(),
         customers_new: keys.len() - known.len(),
         customers_known: known.len(),
-        messages: (keys.len() - known.values().filter(|done| **done).count()) as i64,
+        messages: keys.iter().filter(|k| phone::whatsapp(k).is_some() && !known.get(**k).copied().unwrap_or(false)).count() as i64,
         rows: orders.iter().take(20).map(|o| PreviewRow { name: o.name.clone(), phone: o.phone.clone(), summary: o.summary(), total: o.total, ordered_at: o.ordered_at, known: known.contains_key(&o.phone_key) }).collect(),
         skipped,
     }))
@@ -167,7 +167,7 @@ async fn preview(User(me): User, State(st): State<AppState>, Path(token): Path<U
 pub struct ApplyInput {
     pub channel: String,
     pub mapping: Mapping,
-    /// Jadwalkan pesan pertama ke pelanggan di berkas ini yang belum pernah dikirimi.
+    /// Pelanggan di berkas ini boleh dikirimi pesan otomatis.
     pub send: bool,
     /// Wajib true bila `send`: pelanggannya sudah setuju dihubungi lewat WhatsApp.
     pub consent: bool,
@@ -210,13 +210,13 @@ async fn apply(User(me): User, State(st): State<AppState>, Path(token): Path<Uui
 
     let real: Vec<&ParsedOrder> = orders.iter().filter(|o| o.order_no.is_some()).collect();
     let saved: Vec<(String, i64, bool)> = sqlx::query_as(
-        "insert into orders (channel, order_no, customer_id, total, summary, ordered_at, dated)
-         select $1, no, c, t, s, coalesce(at, now()), at is not null from unnest($2::text[], $3::bigint[], $4::bigint[], $5::text[], $6::timestamptz[]) x(no, c, t, s, at)
-         on conflict (channel, order_no) do update set customer_id = excluded.customer_id, total = excluded.total, summary = excluded.summary, cancelled = false,
+        "insert into orders (channel, order_no, customer_id, total, summary, ordered_at, dated, auto)
+         select $1, no, c, t, s, coalesce(at, now()), at is not null, $7 from unnest($2::text[], $3::bigint[], $4::bigint[], $5::text[], $6::timestamptz[]) x(no, c, t, s, at)
+         on conflict (channel, order_no) do update set customer_id = excluded.customer_id, total = excluded.total, summary = excluded.summary, cancelled = false, auto = orders.auto or excluded.auto,
             ordered_at = case when excluded.dated then excluded.ordered_at else orders.ordered_at end, dated = orders.dated or excluded.dated
          returning order_no, id, xmax = 0")
         .bind(ch).bind(real.iter().filter_map(|o| o.order_no.clone()).collect::<Vec<_>>()).bind(real.iter().map(|o| by_key[o.phone_key.as_str()]).collect::<Vec<_>>())
-        .bind(real.iter().map(|o| o.total).collect::<Vec<_>>()).bind(real.iter().map(|o| o.summary()).collect::<Vec<_>>()).bind(real.iter().map(|o| o.ordered_at).collect::<Vec<_>>()).fetch_all(&mut *tx).await?;
+        .bind(real.iter().map(|o| o.total).collect::<Vec<_>>()).bind(real.iter().map(|o| o.summary()).collect::<Vec<_>>()).bind(real.iter().map(|o| o.ordered_at).collect::<Vec<_>>()).bind(input.send).fetch_all(&mut *tx).await?;
     let orders_new = saved.iter().filter(|r| r.2).count() as i32;
     let order_id: HashMap<&str, i64> = saved.iter().map(|r| (r.0.as_str(), r.1)).collect();
 
@@ -236,14 +236,16 @@ async fn apply(User(me): User, State(st): State<AppState>, Path(token): Path<Uui
     sqlx::query("insert into import_orders (import_id, order_id) select $1, unnest($2::bigint[])").bind(id).bind(saved.iter().map(|r| r.1).collect::<Vec<_>>()).execute(&mut *tx).await?;
     sqlx::query("insert into import_customers (import_id, customer_id, send) select $1, unnest($2::bigint[]), $3").bind(id).bind(&customer_ids).bind(input.send).execute(&mut *tx).await?;
 
-    // Pesanan batal hanya menandai pesanan yang sudah ada. Orang yang tidak lagi punya pesanan aktif tidak jadi dikirimi.
+    // Pesanan batal hanya menandai pesanan yang sudah ada.
     let off: Vec<i64> = sqlx::query_scalar("update orders set cancelled = true where channel = $1 and order_no = any($2) and not cancelled returning customer_id").bind(ch).bind(&gone).fetch_all(&mut *tx).await?;
-    let messages = if input.send { wa::schedule(&mut tx, &customer_ids).await? } else { 0 };
-    wa::skip_cancelled(&mut tx, &off).await?;
-    let row = sqlx::query_as("update imports i set orders_new = $2, orders_updated = $3, customers_new = $4, messages = $5 where id = $1
-        returning i.id, i.channel, i.file_name, i.status, i.orders_new, i.orders_updated, i.customers_new, i.messages, i.skipped, null::text as user_name, i.created_at")
-        .bind(id).bind(orders_new).bind(saved.len() as i32 - orders_new + off.len() as i32).bind(customers_new).bind(messages as i32).fetch_one(&mut *tx).await?;
+    sqlx::query("update imports set orders_new = $2, orders_updated = $3, customers_new = $4 where id = $1").bind(id).bind(orders_new).bind(saved.len() as i32 - orders_new + off.len() as i32).bind(customers_new).execute(&mut *tx).await?;
     tx.commit().await?;
+    // Sistem langsung memilih siapa yang dikirimi dan pesan apa.
+    let planned = rules::plan(&st).await?;
+    let messages = customer_ids.iter().filter(|c| planned.contains(c)).count() as i32;
+    let row = sqlx::query_as("update imports i set messages = $2 where id = $1
+        returning i.id, i.channel, i.file_name, i.status, i.orders_new, i.orders_updated, i.customers_new, i.messages, i.skipped, null::text as user_name, i.created_at")
+        .bind(id).bind(messages).fetch_one(&st.db).await?;
     Ok(Json(row))
 }
 
@@ -256,8 +258,8 @@ async fn revert(_: Admin, State(st): State<AppState>, Path(id): Path<i64>) -> Ap
     }
     let orders: Vec<i64> = sqlx::query_scalar("delete from import_orders where import_id = $1 returning order_id").bind(id).fetch_all(&mut *tx).await?;
     let customers: Vec<i64> = sqlx::query_scalar("delete from import_customers where import_id = $1 returning customer_id").bind(id).fetch_all(&mut *tx).await?;
-    sqlx::query("delete from orders o where o.id = any($1) and not exists (select 1 from import_orders i where i.order_id = o.id)").bind(&orders).execute(&mut *tx).await?;
-    sqlx::query("delete from wa_messages w where w.customer_id = any($1) and w.status = 'scheduled' and not exists (select 1 from import_customers i where i.customer_id = w.customer_id and i.send)").bind(&customers).execute(&mut *tx).await?;
+    sqlx::query("delete from orders o where o.id = any($1) and o.erp_id is null and not exists (select 1 from import_orders i where i.order_id = o.id)").bind(&orders).execute(&mut *tx).await?;
+    sqlx::query("delete from wa_messages where customer_id = any($1) and status = 'scheduled' and order_id is null").bind(&customers).execute(&mut *tx).await?;
     sqlx::query("delete from customers c where c.id = any($1) and c.note = '' and not c.opted_out and not exists (select 1 from import_customers i where i.customer_id = c.id)
         and not exists (select 1 from orders o where o.customer_id = c.id) and not exists (select 1 from wa_messages w where w.customer_id = c.id)").bind(&customers).execute(&mut *tx).await?;
     tx.commit().await?;

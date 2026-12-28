@@ -3,7 +3,7 @@ import type { Mapping } from "./Mapping";
 
 export type ApplyInput = { channel: string, mapping: Mapping, 
 /**
- * Jadwalkan pesan pertama ke pelanggan di berkas ini yang belum pernah dikirimi.
+ * Pelanggan di berkas ini boleh dikirimi pesan otomatis.
  */
 send: boolean, 
 /**

@@ -8,6 +8,8 @@ pub struct Config {
     /// Rahasia webhook SendWia: memeriksa tanda tangan kabar status pesan.
     pub wa_webhook_secret: Option<String>,
     pub chat: Option<ChatGercep>,
+    /// mysql://… akun baca-saja di database ERP. Kosong = data hanya dari impor berkas.
+    pub erp_url: Option<String>,
 }
 
 /// Mesin ChatGerCep Clorismen, yang AI-nya menjawab balasan di nomor resmi. Tanpa ini layar Chat kosong.
@@ -67,6 +69,7 @@ impl Config {
                 (Some(base), Some(key), Some(number)) => Some(ChatGercep { base: base.trim_end_matches('/').to_string(), key, number }),
                 _ => None,
             },
+            erp_url: opt("ERP_DATABASE_URL"),
         })
     }
 
@@ -79,6 +82,7 @@ impl Config {
             wa: None,
             wa_webhook_secret: Some("rahasia-uji".into()),
             chat: None,
+            erp_url: None,
         }
     }
 }

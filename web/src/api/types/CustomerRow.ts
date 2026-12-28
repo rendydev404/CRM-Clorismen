@@ -6,6 +6,6 @@ export type CustomerRow = { id: number, name: string, phone: string, channel: st
  */
 days: number | null, opted_out: boolean, 
 /**
- * Status pesan pertama, null = belum dijadwalkan.
+ * Status pesan otomatis terakhir, null = belum pernah.
  */
 wa_status: string | null, };

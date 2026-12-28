@@ -53,6 +53,13 @@ export const Input = ({ className, ...p }: ComponentProps<'input'>) => <input cl
 export const Select = ({ className, ...p }: ComponentProps<'select'>) => <select className={cx('input', className)} {...p} />
 export const Textarea = ({ className, ...p }: ComponentProps<'textarea'>) => <textarea className={cx('input', className)} {...p} />
 
+/** Sakelar nyala/mati. */
+export const Switch = ({ on, label, busy, onChange }: { on: boolean; label: string; busy?: boolean; onChange: (on: boolean) => void }) => (
+  <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={busy} onClick={() => onChange(!on)} className={cx('relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-60', on ? 'bg-brand' : 'bg-(--muted)/40')}>
+    <span className={cx('absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow transition-transform', on && 'translate-x-5')} />
+  </button>
+)
+
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="border-t px-5 py-8 text-[13.5px] text-muted">

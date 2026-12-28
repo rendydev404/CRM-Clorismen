@@ -191,14 +191,14 @@ function Form({ token, info }: { token: string; info: UploadInfo }) {
               </Card>
 
               {usable > 0 && (
-                <Card title="Pesan WhatsApp pertama">
+                <Card title="Pesan otomatis">
                   <div className="grid gap-3 border-t p-4 sm:p-5">
                     {d.messages === 0 ? (
-                      <p className="text-muted">Semua customer di berkas ini sudah pernah dijadwalkan, jadi tidak ada pesan baru.</p>
+                      <p className="text-muted">Tidak ada customer di berkas ini yang bisa dikirimi WhatsApp.</p>
                     ) : (
                       <>
-                        <Check checked={send} onChange={(v) => (setSend(v), v || setConsent(false))} label={`Jadwalkan pesan pertama ke ${angka(d.messages)} customer`}>
-                          Setiap customer hanya menerima satu kali. {now && !now.wa_enabled ? 'Pengiriman sekarang masih mati, jadi pesannya menunggu sampai dinyalakan.' : 'Dikirim bertahap pada jam kirim.'}
+                        <Check checked={send} onChange={(v) => (setSend(v), v || setConsent(false))} label={`Izinkan pesan otomatis ke ${angka(d.messages)} customer`}>
+                          Sistem memilih pesannya dari keadaan pesanan. Pesanan yang sudah lama tidak dikirimi. {now && !now.wa_enabled ? 'Pengiriman sekarang masih mati, jadi pesannya menunggu sampai dinyalakan.' : 'Dikirim bertahap pada jam kirim.'}
                         </Check>
                         {send && (
                           <Check checked={consent} onChange={setConsent} label="Customer ini sudah setuju dihubungi lewat WhatsApp">
@@ -216,7 +216,7 @@ function Form({ token, info }: { token: string; info: UploadInfo }) {
                   Ganti berkas
                 </Link>
                 <Button tone="main" busy={apply.isPending} disabled={p.isPlaceholderData || (usable === 0 && d.orders_updated === 0) || (send && !consent)} onClick={() => apply.mutate()}>
-                  {apply.isPending ? 'Menyimpan…' : send ? 'Simpan dan jadwalkan pesan' : 'Simpan data'}
+                  {apply.isPending ? 'Menyimpan…' : 'Simpan data'}
                 </Button>
               </div>
             </div>

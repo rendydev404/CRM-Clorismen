@@ -8,7 +8,7 @@ export type Preview = { orders_new: number, orders_updated: number,
  */
 cancelled: number, customers_new: number, customers_known: number, 
 /**
- * Pelanggan di berkas ini yang belum pernah dikirimi pesan pertama.
+ * Pelanggan di berkas ini yang bisa dikirimi WhatsApp dan tidak minta berhenti.
  */
 messages: number, 
 /**

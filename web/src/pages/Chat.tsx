@@ -17,7 +17,7 @@ import { Search } from '@/ui/Search'
 /** Selama layarnya terlihat. Server menyamakan dengan ChatGerCep paling sering tiap 3 detik, berapa pun layar yang terbuka. */
 const EVERY = 5_000
 const WHO: Record<string, string> = { ai: 'AI', admin: 'Admin' }
-const LABEL: Record<string, string> = { ai: 'AI ChatGerCep', admin: 'Admin', crm: 'Pesan pertama dari CRM' }
+const LABEL: Record<string, string> = { ai: 'AI ChatGerCep', admin: 'Admin', crm: 'Pesan otomatis dari CRM' }
 
 export default function Chat() {
   const s = chatRoute.useSearch()

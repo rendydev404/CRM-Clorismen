@@ -84,7 +84,7 @@ export default function Customers() {
                   <th className="r">Pesanan</th>
                   <th className="r">Total belanja</th>
                   <th>Terakhir beli</th>
-                  <th>Pesan pertama</th>
+                  <th>Pesan otomatis</th>
                   <th>
                     <span className="sr-only">Chat</span>
                   </th>

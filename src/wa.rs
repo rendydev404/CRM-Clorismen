@@ -1,12 +1,12 @@
-//! Pesan WhatsApp PERTAMA lewat nomor resmi Meta di SendWia (template). Satu pelanggan paling banyak satu pesan, dijaga kunci unik di database.
+//! Mengirim pesan WhatsApp otomatis lewat nomor resmi Meta di SendWia (template). Siapa dikirimi apa dipilih src/rules.rs.
 //! Balasan pembeli dan percakapan selanjutnya ditangani ChatGerCep, bukan aplikasi ini.
-use crate::{auth::{Admin, User}, channel, customers::like, error::{ApiResult, AppError, Fields}, phone, sendwia::{self, Sent}, state::AppState, templates::{self, WaTemplate, render}};
+use crate::{auth::{Admin, User}, channel, customers::like, error::{ApiResult, AppError, Fields}, phone, rules::{self, WaRule}, sendwia::{self, Sent}, state::AppState, templates::render};
 use axum::{Json, Router, body::Bytes, extract::{Path, Query, State}, http::{HeaderMap, StatusCode}, routing::{get, post, put}};
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, PgConnection, PgPool, Postgres, QueryBuilder, types::Json as Jsonb};
+use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder, types::Json as Jsonb};
 use std::time::Duration;
 use ts_rs::TS;
 
@@ -18,8 +18,8 @@ const GAP_SECONDS: i32 = 15;
 pub struct WaSettings {
     /// Sakelar utama. Mati = pesan hanya mengantre.
     pub enabled: bool,
-    /// Template yang dipakai (wa_templates.id). 0 = belum dipilih.
-    pub template_id: i64,
+    /// CRM juga mengirim ke pembeli website. Bawaannya mati, karena ERP sudah mengirimi mereka.
+    pub website: bool,
     pub daily_limit: i64,
     /// Jam kirim WIB: start_hour <= jam < end_hour.
     pub start_hour: u32,
@@ -29,7 +29,7 @@ pub struct WaSettings {
 }
 impl Default for WaSettings {
     fn default() -> Self {
-        Self { enabled: false, template_id: 0, daily_limit: 200, start_hour: 8, end_hour: 20, paused_reason: String::new() }
+        Self { enabled: false, website: false, daily_limit: 200, start_hour: 8, end_hour: 20, paused_reason: String::new() }
     }
 }
 
@@ -55,6 +55,8 @@ struct Buyer {
     order_no: Option<String>,
     summary: Option<String>,
     total: Option<i64>,
+    courier: Option<String>,
+    tracking: Option<String>,
 }
 fn rupiah(n: i64) -> String {
     let d = n.to_string();
@@ -67,6 +69,10 @@ fn rupiah(n: i64) -> String {
     }
     out
 }
+/// ERP mencatat "JNT REG", "JNT COD", dan sejenisnya.
+fn courier_name(v: &str) -> String {
+    if v.to_uppercase().starts_with("JNT") { "J&T Express".into() } else { v.to_string() }
+}
 fn vars(params: &[String], b: &Buyer) -> Vec<String> {
     let anon = b.name.is_empty() || b.name == "Customer";
     params.iter().map(|p| {
@@ -78,6 +84,9 @@ fn vars(params: &[String], b: &Buyer) -> Vec<String> {
             "no_pesanan" => b.order_no.clone().filter(|n| !n.starts_with("AUTO-")).unwrap_or_else(|| "-".into()),
             "total" => b.total.filter(|t| *t > 0).map(rupiah).unwrap_or_default(),
             "kota" => b.city.clone(),
+            "kurir" => courier_name(b.courier.as_deref().unwrap_or_default()),
+            "resi" => b.tracking.clone().unwrap_or_default(),
+            "lacak" => format!("https://cekresi.com/?noresi={}", b.tracking.as_deref().unwrap_or_default()),
             _ => String::new(),
         };
         // Meta menolak isian kosong, baris baru, dan spasi berderet.
@@ -87,20 +96,6 @@ fn vars(params: &[String], b: &Buyer) -> Vec<String> {
 }
 
 const OPTED_OUT: &str = "Customer minta tidak dihubungi.";
-const ORDER_CANCELLED: &str = "Pesanannya dibatalkan.";
-/// Pesan yang batal terkirim hanya karena pesanannya batal boleh dijadwalkan lagi saat orangnya belanja lagi. Syarat SQL untuk alias `w`.
-pub const REOPEN: &str = "w.status = 'skipped' and w.error = 'Pesanannya dibatalkan.'";
-
-/// Masukkan pelanggan ke antrean pesan pertama. Yang sudah pernah dikirimi atau minta tidak dihubungi dilewati.
-pub async fn schedule(conn: &mut PgConnection, customers: &[i64]) -> sqlx::Result<u64> {
-    Ok(sqlx::query(AssertSqlSafe(format!("insert into wa_messages as w (customer_id) select id from customers where id = any($1) and not opted_out order by id
-        on conflict (customer_id) do update set status = 'scheduled', error = null, send_at = now() where {REOPEN}"))).bind(customers).execute(conn).await?.rows_affected())
-}
-/// Pesan yang masih menunggu untuk orang yang semua pesanannya sudah batal.
-pub async fn skip_cancelled(conn: &mut PgConnection, customers: &[i64]) -> sqlx::Result<()> {
-    sqlx::query("update wa_messages w set status = 'skipped', error = $2 where w.customer_id = any($1) and w.status = 'scheduled' and not exists (select 1 from orders o where o.customer_id = w.customer_id and not o.cancelled)")
-        .bind(customers).bind(ORDER_CANCELLED).execute(conn).await.map(|_| ())
-}
 pub async fn skip_opted_out(conn: &mut PgConnection) -> sqlx::Result<()> {
     sqlx::query("update wa_messages w set status = 'skipped', error = $1 from customers c where c.id = w.customer_id and c.opted_out and w.status = 'scheduled'").bind(OPTED_OUT).execute(conn).await.map(|_| ())
 }
@@ -114,15 +109,11 @@ const FAILED_IN_ROW: i64 = 5;
 pub async fn tick(st: &AppState) -> anyhow::Result<bool> {
     let s = settings(&st.db).await?;
     let Some(sw) = st.cfg.wa.as_ref().filter(|w| w.live && s.enabled) else { return Ok(false) };
-    let template = templates::find(&st.db, s.template_id).await?;
-    let template = match template.as_ref().map(|t| (t, t.problem())) {
-        Some((t, None)) => t,
-        // Dihapus atau dijeda Meta sesudah dipilih.
-        other => {
-            stop(&st.db, other.and_then(|(_, p)| p).unwrap_or("Template yang dipakai sudah tidak ada. Pilih template lain.")).await?;
-            return Ok(false);
-        }
-    };
+    let ready = rules::ready(&st.db).await?;
+    if ready.is_empty() {
+        return Ok(false);
+    }
+    let kinds: Vec<&str> = ready.iter().map(|r| r.0).collect();
     let mut tx = st.db.begin().await?;
     // Satu pengirim saja walau aplikasi berjalan di dua server.
     let mine: bool = sqlx::query_scalar("select pg_try_advisory_xact_lock(77010)").fetch_one(&mut *tx).await?;
@@ -135,14 +126,16 @@ pub async fn tick(st: &AppState) -> anyhow::Result<bool> {
         return Ok(false);
     }
     skip_opted_out(&mut tx).await?;
+    // Diperiksa lagi tepat sebelum dikirim: pesanannya bisa saja baru dibayar.
+    rules::drop_stale(&mut tx, &kinds, s.website).await?;
     // Ditandai "sending" dan disimpan SEBELUM memanggil SendWia: bila server mati di tengah jalan, pesannya tidak terkirim dua kali.
-    let next: Option<(i64, i64, i32, i32)> = sqlx::query_as("update wa_messages set status = 'sending', attempts = attempts + 1, sent_at = now(), template = $1 where id = (
-        select id from wa_messages where status = 'scheduled' and send_at <= now() order by send_at, id limit 1 for update skip locked) returning id, customer_id, attempts, round").bind(&template.name).fetch_optional(&mut *tx).await?;
+    let next: Option<(i64, i64, Option<i64>, i32, i32, String)> = sqlx::query_as("update wa_messages set status = 'sending', attempts = attempts + 1, sent_at = now() where id = (
+        select id from wa_messages where status = 'scheduled' and send_at <= now() and kind = any($1) order by array_position($1, kind), send_at, id limit 1 for update skip locked) returning id, customer_id, order_id, attempts, round, kind").bind(&kinds).fetch_optional(&mut *tx).await?;
     tx.commit().await?;
-    let Some((id, customer, attempts, round)) = next else { return Ok(false) };
+    let Some((id, customer, order, attempts, round, kind)) = next else { return Ok(false) };
+    let template = ready.iter().find(|r| r.0 == kind).map(|r| &r.1).ok_or_else(|| anyhow::anyhow!("jenis pesan {kind} tidak dikenal"))?;
 
-    let buyer: Buyer = sqlx::query_as("select c.name, c.phone, coalesce(o.channel, c.channel) as channel, c.city, o.order_no, o.summary, o.total from customers c
-        left join lateral (select channel, order_no, summary, total from orders where customer_id = c.id and not cancelled order by ordered_at desc, id desc limit 1) o on true where c.id = $1").bind(customer).fetch_one(&st.db).await?;
+    let buyer: Buyer = sqlx::query_as("select c.name, c.phone, coalesce(o.channel, c.channel) as channel, c.city, o.order_no, o.summary, o.total, o.courier, o.tracking from customers c left join orders o on o.id = $2 where c.id = $1").bind(customer).bind(order).fetch_one(&st.db).await?;
     let v = vars(&template.params, &buyer);
     let result = match phone::whatsapp(&buyer.phone) {
         Some(to) => {
@@ -153,9 +146,9 @@ pub async fn tick(st: &AppState) -> anyhow::Result<bool> {
         None => Sent::Failed { text: "Bukan nomor WhatsApp yang wajar.".into(), recipient: true },
     };
     let update = |status: &'static str, external: Option<String>, error: Option<String>| {
-        sqlx::query("update wa_messages set status = $2, external_id = $3, error = $4, body = $5,
+        sqlx::query("update wa_messages set status = $2, external_id = $3, error = $4, body = $5, template = $6,
             sent_at = case when $2 = 'scheduled' then null else sent_at end, send_at = case when $2 = 'scheduled' then now() + interval '10 minutes' else send_at end where id = $1")
-            .bind(id).bind(status).bind(external).bind(error).bind(render(&template.body, &v)).execute(&st.db)
+            .bind(id).bind(status).bind(external).bind(error).bind(render(&template.body, &v)).bind(&template.name).execute(&st.db)
     };
     match result {
         Sent::Ok(ext) => { update("sent", Some(ext), None).await?; }
@@ -191,7 +184,7 @@ pub async fn worker(st: AppState) {
         }
         // Daftar template dan persetujuan Meta mengikuti SendWia tanpa perlu ditekan.
         if let Some(sw) = &st.cfg.wa && synced.is_none_or(|t| t.elapsed() > Duration::from_secs(600)) {
-            if let Err(e) = templates::sync(&st, sw).await {
+            if let Err(e) = crate::templates::sync(&st, sw).await {
                 tracing::warn!("sinkron template: {e}");
             }
             synced = Some(std::time::Instant::now());
@@ -229,6 +222,8 @@ pub struct WaRow {
     pub name: String,
     pub phone: String,
     pub channel: String,
+    /// Jenis pesan, lihat `WaRule`.
+    pub kind: String,
     pub status: String,
     pub body: String,
     pub error: Option<String>,
@@ -238,7 +233,8 @@ pub struct WaRow {
 #[ts(export)]
 pub struct WaPage {
     pub settings: WaSettings,
-    pub template: Option<WaTemplate>,
+    /// Urut yang didahulukan bila satu orang memenuhi beberapa syarat.
+    pub rules: Vec<WaRule>,
     /// API key dan nomor SendWia sudah diisi di server.
     pub connected: bool,
     /// Server ini boleh mengirim ke pelanggan. Di komputer pengembang tidak.
@@ -287,13 +283,12 @@ async fn page(_: User, State(st): State<AppState>, Query(q): Query<WaQuery>) -> 
     filter(&mut b);
     let total: i64 = b.build_query_scalar().fetch_one(&st.db).await?;
     let page = q.page.clamp(1, ((total + PER_PAGE - 1) / PER_PAGE).max(1));
-    let mut b = QueryBuilder::new("select w.id, w.customer_id, c.name, c.phone, c.channel, w.status, w.body, w.error, coalesce(w.sent_at, w.send_at) as at");
+    let mut b = QueryBuilder::new("select w.id, w.customer_id, c.name, c.phone, coalesce((select o.channel from orders o where o.id = w.order_id), c.channel) as channel, w.kind, w.status, w.body, w.error, coalesce(w.sent_at, w.send_at) as at");
     filter(&mut b);
     b.push(" order by w.id desc limit ").push_bind(PER_PAGE).push(" offset ").push_bind((page - 1) * PER_PAGE);
     let rows = b.build_query_as().fetch_all(&st.db).await?;
-    let (settings, counts) = tokio::try_join!(settings(&st.db), counts(&st.db))?;
-    let template = templates::find(&st.db, settings.template_id).await?;
-    Ok(Json(WaPage { settings, template, connected: st.cfg.wa.is_some(), live: st.cfg.wa.as_ref().is_some_and(|w| w.live), counts, rows, total, page, per_page: PER_PAGE }))
+    let (settings, counts, rules) = tokio::try_join!(settings(&st.db), counts(&st.db), rules::list(&st.db))?;
+    Ok(Json(WaPage { settings, rules, connected: st.cfg.wa.is_some(), live: st.cfg.wa.as_ref().is_some_and(|w| w.live), counts, rows, total, page, per_page: PER_PAGE }))
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -345,9 +340,8 @@ async fn switch(_: Admin, State(st): State<AppState>, Json(input): Json<WaSwitch
             Some(w) if !w.live => return Err(AppError::bad("Pengiriman dikunci di server ini, supaya data contoh tidak terkirim ke orang sungguhan.")),
             _ => {}
         }
-        match templates::find(&st.db, settings(&st.db).await?.template_id).await? {
-            None => return Err(AppError::bad("Pilih template pesannya dulu sebelum menyalakan pengiriman.")),
-            Some(t) => if let Some(p) = t.problem() { return Err(AppError::bad(p)) },
+        if rules::ready(&st.db).await?.is_empty() {
+            return Err(AppError::bad("Belum ada jenis pesan yang siap. Pilih templatenya dulu."));
         }
     }
     merge(&st.db, json!({"enabled": input.enabled, "paused_reason": ""})).await?;
@@ -358,16 +352,18 @@ async fn switch(_: Admin, State(st): State<AppState>, Json(input): Json<WaSwitch
 #[ts(export)]
 pub struct WaTestInput {
     pub phone: String,
+    /// Jenis pesan yang dicoba.
+    pub kind: String,
 }
 /// Kirim template ke nomor sendiri dengan data contoh. Tidak masuk riwayat pelanggan.
 async fn test(_: Admin, State(st): State<AppState>, Json(input): Json<WaTestInput>) -> ApiResult<StatusCode> {
     let sw = st.cfg.wa.as_ref().ok_or_else(|| AppError::bad("API key SendWia belum dipasang di server."))?;
-    let t = templates::find(&st.db, settings(&st.db).await?.template_id).await?.ok_or_else(|| AppError::bad("Pilih template pesannya dulu."))?;
+    let t = rules::template(&st.db, &input.kind).await?.ok_or_else(|| AppError::field("kind", "Jenis pesan ini belum punya template."))?;
     if let Some(p) = t.problem() {
         return Err(AppError::bad(p));
     }
     let to = phone::whatsapp(&input.phone).ok_or_else(|| AppError::field("phone", "Nomor WhatsApp belum benar."))?;
-    let b = Buyer { name: "Budi Santoso".into(), phone: String::new(), channel: "shopee".into(), city: "Bandung".into(), order_no: Some("CONTOH123".into()), summary: Some("Brightening Serum".into()), total: Some(149_000) };
+    let b = Buyer { name: "Budi Santoso".into(), phone: String::new(), channel: "shopee".into(), city: "Bandung".into(), order_no: Some("CONTOH123".into()), summary: Some("Brightening Serum".into()), total: Some(149_000), courier: Some("JNT REG".into()), tracking: Some("JX0123456789".into()) };
     match sendwia::send(&st.http, sw, t.sendwia_id, &to, &vars(&t.params, &b), &format!("crm-tes-{}", uuid::Uuid::new_v4())).await {
         Sent::Ok(_) => Ok(StatusCode::NO_CONTENT),
         Sent::Failed { text: e, .. } | Sent::Later(e) | Sent::Stop(e) => Err(AppError::Bad(e)),
@@ -453,8 +449,8 @@ mod tests {
     use super::*;
     #[test]
     fn isi_template_selalu_layak_kirim() {
-        let b = Buyer { name: "Customer".into(), phone: String::new(), channel: "tiktok".into(), city: String::new(), order_no: Some("AUTO-ab12".into()), summary: Some("Serum\n  x2".into()), total: None };
-        assert_eq!(vars(&templates::FIELDS.map(|f| f.0.to_string()), &b), ["Kak", "Kak", "TikTok Shop", "Serum x2", "-", "-", "-"]);
+        let b = Buyer { name: "Customer".into(), phone: String::new(), channel: "tiktok".into(), city: String::new(), order_no: Some("AUTO-ab12".into()), summary: Some("Serum\n  x2".into()), total: None, courier: Some("JNT COD".into()), tracking: Some("JX1".into()) };
+        assert_eq!(vars(&crate::templates::FIELDS.map(|f| f.0.to_string()), &b), ["Kak", "Kak", "TikTok Shop", "Serum x2", "-", "-", "-", "J&T Express", "JX1", "https://cekresi.com/?noresi=JX1"]);
         assert_eq!([0, 950, 149_000, 1_250_000].map(rupiah), ["Rp 0", "Rp 950", "Rp 149.000", "Rp 1.250.000"]);
     }
 }
