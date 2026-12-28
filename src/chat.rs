@@ -4,7 +4,7 @@ use crate::{auth::User, chatgercep::{self as cg, Conversation, Rejected}, config
 use axum::{Json, Router, extract::{Path, Query, State}, http::StatusCode, routing::{get, post, put}};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{Postgres, QueryBuilder};
+use sqlx::{PgConnection, Postgres, QueryBuilder};
 use std::{collections::HashMap, time::{Duration, Instant}};
 use ts_rs::TS;
 
@@ -12,8 +12,9 @@ use ts_rs::TS;
 const FRESH: Duration = Duration::from_secs(3);
 /// Setelah ini WhatsApp hanya menerima template, bukan balasan biasa.
 const WINDOW_HOURS: i64 = 24;
-/// Jeda AI saat admin mengambil alih. Membalas dari CRM juga menjeda AI, lamanya diatur di ChatGerCep.
+/// Jeda AI saat admin mengambil alih, dan setelah admin membalas. Jeda bawaan ChatGerCep setelah balasan bisa hanya satu menit.
 const TAKE_OVER_MINUTES: i32 = 24 * 60;
+const AFTER_REPLY_MINUTES: i64 = 60;
 const MESSAGES: i64 = 50;
 /// Belum dijawab siapa pun: AI biasanya membalas dalam hitungan detik. Yang sudah lewat 24 jam tidak bisa dibalas lagi.
 pub const WAITING: &str = "ch.last_by = 'customer' and ch.customer_at > now() - interval '24 hours' and ch.customer_at < now() - interval '2 minutes'";
@@ -98,9 +99,9 @@ async fn pull(st: &AppState, c: &ChatGercep) -> anyhow::Result<()> {
 
 async fn store(st: &AppState, c: &ChatGercep, r: &Conversation, key: &str, news: bool) -> anyhow::Result<()> {
     let Ok(remote) = r.id.parse::<i64>() else { return Ok(()) };
-    let mut found = vec![];
+    let (mut found, mut seen) = (vec![], 0_i64);
     if news {
-        let seen: i64 = sqlx::query_scalar("select coalesce(max(m.id), 0) from chats c join chat_messages m on m.chat_id = c.id where c.phone_key = $1").bind(key).fetch_one(&st.db).await?;
+        seen = sqlx::query_scalar("select coalesce(max(m.id), 0) from chats c join chat_messages m on m.chat_id = c.id where c.phone_key = $1").bind(key).fetch_one(&st.db).await?;
         let mut before = None;
         loop {
             let page = cg::messages(&st.http, c, remote, before).await.map_err(PullError)?;
@@ -126,8 +127,26 @@ async fn store(st: &AppState, c: &ChatGercep, r: &Conversation, key: &str, news:
         let ids: Vec<i64> = found.iter().filter_map(|m| m.id.parse().ok()).collect();
         sqlx::query("insert into chat_messages (id, chat_id, by, text, at) select t.id, $1, t.by, t.text, to_timestamp(t.at) from unnest($2::bigint[], $3::text[], $4::text[], $5::bigint[]) t (id, by, text, at) on conflict (id) do nothing")
             .bind(id).bind(ids).bind(found.iter().map(|m| by(&m.peran)).collect::<Vec<_>>()).bind(found.iter().map(|m| m.teks.clone()).collect::<Vec<_>>()).bind(found.iter().map(|m| m.waktu).collect::<Vec<_>>()).execute(&mut *tx).await?;
+        merge_echoes(&mut tx, id, seen).await?;
     }
     tx.commit().await?;
+    Ok(())
+}
+
+/// Balasan admin dicatat ChatGerCep dua kali: sebagai admin saat ditulis, lalu sebagai AI saat terkirim. Digabung menjadi satu pesan admin.
+/// Yang disimpan id yang kedua, supaya "sudah tersalin sampai mana" tetap benar.
+async fn merge_echoes(conn: &mut PgConnection, chat: i64, seen: i64) -> sqlx::Result<()> {
+    const PAIR: &str = "m.chat_id = $1 and m.by = 'admin' and m.id < a.id and m.text = a.text and a.at - m.at between interval '0' and interval '10 minutes'";
+    let echoes: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("select a.id from chat_messages a where a.chat_id = $1 and a.id > $2 and a.by = 'ai' and exists (select 1 from chat_messages m where {PAIR}) order by a.id")))
+        .bind(chat).bind(seen).fetch_all(&mut *conn).await?;
+    for echo in &echoes {
+        // Satu gema menghapus tepat satu catatan admin, jadi teks yang memang dikirim dua kali tetap tampil dua kali.
+        sqlx::query(sqlx::AssertSqlSafe(format!("with gone as (delete from chat_messages where id = (select m.id from chat_messages m, chat_messages a where a.id = $2 and {PAIR} order by m.id limit 1) returning at)
+            update chat_messages c set by = 'admin', at = gone.at from gone where c.id = $2"))).bind(chat).bind(echo).execute(&mut *conn).await?;
+    }
+    if !echoes.is_empty() {
+        sqlx::query("update chats set last_by = (select by from chat_messages where chat_id = $1 order by id desc limit 1) where id = $1").bind(chat).execute(&mut *conn).await?;
+    }
     Ok(())
 }
 
@@ -282,8 +301,8 @@ async fn thread(st: &AppState, id: i64, limit: i64) -> ApiResult<ChatThread> {
 fn client(st: &AppState) -> ApiResult<&ChatGercep> {
     st.cfg.chat.as_ref().ok_or_else(|| AppError::bad("Kunci ChatGerCep belum dipasang di server."))
 }
-async fn remote(st: &AppState, id: i64) -> ApiResult<(i64, Option<DateTime<Utc>>)> {
-    Ok(sqlx::query_as("select remote_id, customer_at from chats where id = $1").bind(id).fetch_one(&st.db).await?)
+async fn remote(st: &AppState, id: i64) -> ApiResult<(i64, Option<DateTime<Utc>>, Option<DateTime<Utc>>)> {
+    Ok(sqlx::query_as("select remote_id, customer_at, paused_until from chats where id = $1").bind(id).fetch_one(&st.db).await?)
 }
 
 #[derive(Debug, Deserialize, TS)]
@@ -297,7 +316,7 @@ async fn reply(User(me): User, State(st): State<AppState>, Path(id): Path<i64>, 
     if !(1..=4000).contains(&text.chars().count()) {
         return Err(AppError::field("text", "Tulis balasan, paling panjang 4.000 huruf."));
     }
-    let (conversation, at) = remote(&st, id).await?;
+    let (conversation, at, paused) = remote(&st, id).await?;
     if at.is_none_or(|a| a + TimeDelta::hours(WINDOW_HOURS) <= Utc::now()) {
         return Err(AppError::conflict("Sudah lebih dari 24 jam sejak customer terakhir chat, jadi WhatsApp tidak menerima balasan biasa."));
     }
@@ -306,6 +325,12 @@ async fn reply(User(me): User, State(st): State<AppState>, Path(id): Path<i64>, 
         _ => e.into(),
     })?;
     tracing::info!("chat {id} dibalas oleh pengguna {}", me.id);
+    // Balasan menimpa jeda yang sedang berjalan. Yang lebih lama (hasil "Ambil alih") dikembalikan.
+    let until = paused.unwrap_or_default().max(Utc::now() + TimeDelta::minutes(AFTER_REPLY_MINUTES));
+    let minutes = ((until - Utc::now()).num_seconds() + 59) / 60;
+    if let Err(e) = cg::set_ai(&st.http, c, conversation, false, minutes.clamp(1, 10_080) as i32).await {
+        tracing::warn!("menjeda AI di chat {id}: {}", e.text);
+    }
     // Jawabannya "masuk antrean". Ditunggu sebentar supaya penolakan dari WhatsApp terlihat di sini, bukan hilang diam-diam.
     let mut failed = None;
     for _ in 0..12 {
@@ -335,7 +360,7 @@ pub struct ChatAiInput {
 }
 async fn switch(_: User, State(st): State<AppState>, Path(id): Path<i64>, Json(input): Json<ChatAiInput>) -> ApiResult<StatusCode> {
     let c = client(&st)?;
-    let (conversation, _) = remote(&st, id).await?;
+    let (conversation, ..) = remote(&st, id).await?;
     let now = cg::set_ai(&st.http, c, conversation, input.on, TAKE_OVER_MINUTES).await?;
     let (state, until) = ai(&now);
     sqlx::query("update chats set ai = $2, paused_until = $3 where id = $1").bind(id).bind(state).bind(until).execute(&st.db).await?;

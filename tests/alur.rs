@@ -531,10 +531,14 @@ async fn chatgercep() -> (ChatGercep, Chats) {
         let mut db = db.lock().unwrap();
         let i = find(&db, &id);
         db[i]["bot"] = json!("dijeda");
-        db[i]["jeda"] = json!(chrono::Utc::now().timestamp() + 1800);
+        db[i]["jeda"] = json!(chrono::Utc::now().timestamp() + 60);
         let text = b["teks"].clone();
         let failed = text == "tolak";
-        db[i]["m"].as_array_mut().unwrap().push(json!({"id": if failed { "9002" } else { "9001" }, "peran": "manusia", "teks": text, "waktu": chrono::Utc::now().timestamp()}));
+        // Yang terkirim dicatat dua kali: sebagai admin, lalu sebagai AI.
+        let m = db[i]["m"].as_array_mut().unwrap();
+        for role in if failed { &["manusia"][..] } else { &["manusia", "ai"] } {
+            m.push(json!({"id": (9000 + m.len()).to_string(), "peran": role, "teks": text, "waktu": chrono::Utc::now().timestamp()}));
+        }
         (StatusCode::ACCEPTED, Json(json!({"id": if failed { "2" } else { "1" }, "status": "antre"})))
     };
     let state = |Path(id): Path<String>| async move { Json(if id == "2" { json!({"status": "gagal", "alasan": "Nomor tidak aktif."}) } else { json!({"status": "terkirim"}) }) };
@@ -594,6 +598,14 @@ async fn chat_disalin_dibalas_dan_ai_dijeda(pool: PgPool) {
     assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
     let t = u.get(&format!("/chats/{budi}")).await;
     assert_eq!((t["messages"][49]["by"].as_str(), t["messages"][49]["text"].as_str(), t["chat"]["ai"].as_str()), (Some("admin"), Some("Saya bantu ya"), Some("paused")));
+    // ChatGerCep mencatat balasan itu dua kali dan hanya menjeda AI semenit: di CRM tetap satu pesan admin, dan AI berhenti satu jam.
+    assert_eq!(u.count("select count(*) from chat_messages where text = 'Saya bantu ya'").await, 1);
+    assert_eq!(u.count("select count(*) from chats where last_by = 'admin' and paused_until between now() + interval '58 minutes' and now() + interval '62 minutes'").await, 1);
+    // Teks yang sama memang dikirim lagi: dua pesan. Jeda dari "Ambil alih" tidak diperpendek oleh balasan.
+    assert_eq!(u.call("PUT", &format!("/chats/{budi}/ai"), json!({"on": false})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(u.call("POST", &format!("/chats/{budi}/reply"), json!({"text": "Saya bantu ya"})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(u.count("select count(*) from chat_messages where text = 'Saya bantu ya' and by = 'admin'").await, 2);
+    assert_eq!(u.count("select count(*) from chats where paused_until > now() + interval '23 hours'").await, 1);
     let (s, v) = u.call("POST", &format!("/chats/{budi}/reply"), json!({"text": "tolak"})).await;
     assert_eq!((s, v["message"].as_str()), (StatusCode::BAD_REQUEST, Some("Balasan tidak terkirim. Nomor tidak aktif.")));
     assert_eq!(u.count("select count(*) from chat_messages where error = 'Nomor tidak aktif.'").await, 1);

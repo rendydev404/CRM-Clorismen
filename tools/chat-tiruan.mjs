@@ -2,7 +2,8 @@
 //   node tools/chat-tiruan.mjs     lalu di .env: CHATGERCEP_URL=http://127.0.0.1:8794  CHATGERCEP_KEY=contoh  CHATGERCEP_NOMOR=3
 import {createServer} from 'node:http';
 const kini = () => Math.floor(Date.now() / 1000), chats = new Map(), antre = new Map();
-let idPesan = 1000, idAntre = 1;
+// Seperti aslinya, id selalu naik, juga setelah dinyalakan ulang.
+let idPesan = Date.now(), idAntre = 1;
 const PERAN = {pelanggan: 'masuk', ai: 'ai', manusia: 'manusia'};
 const tulis = (c, peran, teks, waktu = kini()) => (c.pesan.push({id: String(++idPesan), peran, teks, waktu}), c.jumlah[PERAN[peran]]++, Object.assign(c, {cuplikan: teks.replace(/\s+/g, ' ').slice(0, 120), pengirim_akhir: peran, terakhir_pada: waktu}));
 const chat = (id, telepon, nama, isi) => {
@@ -38,8 +39,9 @@ createServer(async (req, res) => {
   if (m[2] === '/balas') {
     const id = String(idAntre++), gagal = /gagal/i.test(isi.teks);
     antre.set(id, {id, status: 'antre'});
-    setTimeout(() => antre.set(id, {id, status: gagal ? 'gagal' : 'terkirim', alasan: gagal ? 'Nomor tujuan tidak bisa dihubungi.' : null}), 700);
-    c.jeda = kini() + 1800;
+    // Sama seperti aslinya: jedanya hanya semenit, dan balasan yang terkirim dicatat sekali lagi sebagai AI.
+    setTimeout(() => (antre.set(id, {id, status: gagal ? 'gagal' : 'terkirim', alasan: gagal ? 'Nomor tujuan tidak bisa dihubungi.' : null}), gagal || tulis(c, 'ai', isi.teks)), 700);
+    c.jeda = kini() + 60;
     tulis(c, 'manusia', isi.teks);
     return j(202, {id, status: 'antre'});
   }
