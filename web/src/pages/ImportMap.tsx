@@ -15,7 +15,7 @@ import { Button, Card, Chip, cx, Empty, ErrorBox, Field, Select, Skeleton } from
 
 const COLUMNS: [keyof Mapping, string][] = [
   ['phone', 'Nomor HP'],
-  ['name', 'Nama pelanggan'],
+  ['name', 'Nama customer'],
   ['order_no', 'Nomor pesanan'],
   ['ordered_at', 'Tanggal pesanan'],
   ['status', 'Status pesanan'],
@@ -57,7 +57,7 @@ function Form({ token, info }: { token: string; info: UploadInfo }) {
   const apply = useMutation({
     mutationFn: () => api.post<ImportRow>(`/uploads/${token}/apply`, { channel, mapping, send, consent } satisfies ApplyInput),
     onSuccess: (r) => {
-      toast.success(`${angka(r.customers_new)} pelanggan baru dan ${angka(r.orders_new)} pesanan masuk.${r.messages > 0 ? ` ${angka(r.messages)} pesan dijadwalkan.` : ''}`)
+      toast.success(`${angka(r.customers_new)} customer baru dan ${angka(r.orders_new)} pesanan masuk.${r.messages > 0 ? ` ${angka(r.messages)} pesan dijadwalkan.` : ''}`)
       navigate({ to: '/impor' })
     },
   })
@@ -75,7 +75,7 @@ function Form({ token, info }: { token: string; info: UploadInfo }) {
   const usable = d ? d.customers_new + d.customers_known : 0
   return (
     <>
-      <PageTitle title="Periksa sebelum disimpan" note={`${info.file_name}, ${angka(info.rows)} baris. Belum ada yang tersimpan.`} />
+      <PageTitle title="Periksa data customer sebelum disimpan" note={`${info.file_name}, ${angka(info.rows)} baris. Belum ada yang tersimpan.`} />
       <div className="grid items-start gap-5 xl:grid-cols-[1fr_1.5fr]">
         <Card title="Cocokkan kolom" className="max-xl:order-last" note="Sudah ditebak dari judul kolomnya. Perbaiki bila ada yang keliru.">
           <div className="grid gap-3.5 border-t p-4 sm:p-5">
@@ -117,7 +117,7 @@ function Form({ token, info }: { token: string; info: UploadInfo }) {
         <div className="grid gap-5">
           {!ready ? (
             <Card>
-              <Empty title="Pilih kolom nomor HP dulu">Tanpa nomor HP, pelanggan tidak bisa dikenali.</Empty>
+              <Empty title="Pilih kolom nomor HP dulu">Tanpa nomor HP, customer tidak bisa dikenali.</Empty>
             </Card>
           ) : p.isError ? (
             <ErrorBox error={p.error} retry={() => p.refetch()} />
@@ -130,7 +130,7 @@ function Form({ token, info }: { token: string; info: UploadInfo }) {
               <Card>
                 <dl className="grid grid-cols-2 divide-x">
                   <div className="p-4 sm:p-5">
-                    <dt className="text-[13.5px] font-semibold text-muted">Pelanggan baru</dt>
+                    <dt className="text-[13.5px] font-semibold text-muted">Customer baru</dt>
                     <dd className="num text-[28px] leading-tight font-bold">{angka(d.customers_new)}</dd>
                     <dd className="text-[13px] text-muted">{d.customers_known > 0 ? `${angka(d.customers_known)} lainnya sudah ada di CRM` : 'Belum ada yang tercatat di CRM'}</dd>
                   </div>
@@ -165,7 +165,7 @@ function Form({ token, info }: { token: string; info: UploadInfo }) {
                     <table className="table">
                       <thead>
                         <tr>
-                          <th>Pelanggan</th>
+                          <th>Customer</th>
                           <th>Pesanan</th>
                           <th className="r">Total</th>
                         </tr>
@@ -194,14 +194,14 @@ function Form({ token, info }: { token: string; info: UploadInfo }) {
                 <Card title="Pesan WhatsApp pertama">
                   <div className="grid gap-3 border-t p-4 sm:p-5">
                     {d.messages === 0 ? (
-                      <p className="text-muted">Semua pelanggan di berkas ini sudah pernah dijadwalkan, jadi tidak ada pesan baru.</p>
+                      <p className="text-muted">Semua customer di berkas ini sudah pernah dijadwalkan, jadi tidak ada pesan baru.</p>
                     ) : (
                       <>
-                        <Check checked={send} onChange={(v) => (setSend(v), v || setConsent(false))} label={`Jadwalkan pesan pertama ke ${angka(d.messages)} pelanggan`}>
-                          Setiap pelanggan hanya menerima satu kali. {now && !now.wa_enabled ? 'Pengiriman sekarang masih mati, jadi pesannya menunggu sampai dinyalakan.' : 'Dikirim bertahap pada jam kirim.'}
+                        <Check checked={send} onChange={(v) => (setSend(v), v || setConsent(false))} label={`Jadwalkan pesan pertama ke ${angka(d.messages)} customer`}>
+                          Setiap customer hanya menerima satu kali. {now && !now.wa_enabled ? 'Pengiriman sekarang masih mati, jadi pesannya menunggu sampai dinyalakan.' : 'Dikirim bertahap pada jam kirim.'}
                         </Check>
                         {send && (
-                          <Check checked={consent} onChange={setConsent} label="Pelanggan ini sudah setuju dihubungi lewat WhatsApp">
+                          <Check checked={consent} onChange={setConsent} label="Customer ini sudah setuju dihubungi lewat WhatsApp">
                             Meta mewajibkannya, dan Shopee serta TikTok Shop membatasi pemakaian data pembeli di luar aplikasinya.
                           </Check>
                         )}

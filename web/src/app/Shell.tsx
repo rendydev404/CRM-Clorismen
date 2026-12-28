@@ -12,7 +12,7 @@ export const nowQuery = { queryKey: ['home', 'now'], queryFn: ({ signal }: { sig
 
 const MENU = [
   { to: '/', label: 'Beranda', icon: Home },
-  { to: '/impor', label: 'Impor data', icon: FileUp },
+  { to: '/impor', label: 'Impor data customer', icon: FileUp },
   { to: '/pelanggan', label: 'Pelanggan', icon: Users },
   { to: '/whatsapp', label: 'Pesan pertama', icon: MessageCircle },
   { to: '/template', label: 'Template', icon: LayoutTemplate },
@@ -139,7 +139,7 @@ export function Shell() {
             {dark ? <Sun size={20} /> : <Moon size={20} />}
           </button>
           <Link to="/impor" className="btn btn-main h-11 px-5 max-md:hidden">
-            Impor data
+            Impor data customer
           </Link>
         </header>
         <main className="mx-auto max-w-[1360px] p-4 sm:p-6">

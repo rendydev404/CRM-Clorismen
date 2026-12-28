@@ -32,13 +32,13 @@ export default function Home() {
 /** Belum ada data sama sekali: tunjukkan alurnya, satu langkah pertama. */
 function Start({ n }: { n: Now }) {
   const steps = [
-    ['Impor data pelanggan', 'Unggah berkas ekspor pesanan dari marketplace, website, atau sheet WhatsApp.', n.customers > 0],
+    ['Impor data customer', 'Unggah berkas ekspor pesanan dari marketplace, website, atau sheet WhatsApp.', n.customers > 0],
     ['Pilih template pesan pertama', 'Dari template yang sudah disetujui Meta, lalu nyalakan pengirimannya.', n.wa_template && n.wa_enabled],
     ['ChatGerCep melanjutkan', 'Saat pelanggan membalas, percakapannya ditangani ChatGerCep.', false],
   ] as const
   return (
     <div className="card mx-auto mt-4 max-w-2xl p-6 sm:p-9">
-      <h1 className="text-[23px]">Mulai dari data pelanggan</h1>
+      <h1 className="text-[23px]">Mulai dari data customer</h1>
       <ol className="mt-6 grid gap-5">
         {steps.map(([title, text, done], i) => (
           <li key={title} className="flex gap-4">
@@ -51,7 +51,7 @@ function Start({ n }: { n: Now }) {
         ))}
       </ol>
       <Link to="/impor" className="btn btn-main mt-7 min-h-11 px-5">
-        Impor data pertama
+        Impor data customer
       </Link>
     </div>
   )

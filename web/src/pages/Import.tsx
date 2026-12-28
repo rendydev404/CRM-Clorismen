@@ -25,7 +25,7 @@ export default function Import() {
   const pick = (f?: File | null) => f && !up.isPending && up.mutate(f)
   return (
     <>
-      <PageTitle title="Impor data" note="Unggah berkas pesanan dari Shopee, TikTok Shop, Lazada, website, atau sheet WhatsApp Retail dan Seller." />
+      <PageTitle title="Impor data customer" note="Nama, nomor HP, dan riwayat belanja customer diambil dari berkas pesanan Shopee, TikTok Shop, Lazada, website, atau sheet WhatsApp Retail dan Seller." />
       <div className="grid gap-5">
         <div
           onDragOver={(e) => (e.preventDefault(), setOver(true))}
@@ -34,9 +34,9 @@ export default function Import() {
           className={cx('card flex flex-col items-center border-2 border-dashed border-(--field) px-5 py-10 text-center', over && 'border-brand bg-soft')}
         >
           <span className="tile size-14!"><FileSpreadsheet size={26} /></span>
-          <p className="mt-3 text-[16px] font-semibold">Tarik berkas ke sini, atau pilih dari komputer</p>
-          <p className="mt-0.5 text-[13.5px] text-muted">CSV atau XLSX, paling besar 20 MB. Wajib ada kolom nomor HP.</p>
-          <input ref={input} type="file" accept=".csv,.xlsx,.txt" className="sr-only" tabIndex={-1} aria-label="Berkas data" onChange={(e) => (pick(e.target.files?.[0]), (e.target.value = ''))} />
+          <p className="mt-3 text-[16px] font-semibold">Tarik berkas data customer ke sini, atau pilih dari komputer</p>
+          <p className="mt-0.5 text-[13.5px] text-muted">CSV atau XLSX, paling besar 20 MB. Wajib ada kolom nomor HP customer.</p>
+          <input ref={input} type="file" accept=".csv,.xlsx,.txt" className="sr-only" tabIndex={-1} aria-label="Berkas data customer" onChange={(e) => (pick(e.target.files?.[0]), (e.target.value = ''))} />
           <Button tone="main" busy={up.isPending} className="mt-4 min-h-11 px-5" onClick={() => input.current?.click()}>
             {up.isPending ? 'Membaca berkas…' : 'Pilih berkas'}
           </Button>
@@ -58,13 +58,13 @@ function History() {
   const q = useQuery({ queryKey: ['imports'], queryFn: ({ signal }) => api.get<ImportRow[]>('/imports', undefined, signal) })
   const revert = useMutation({ mutationFn: (id: number) => api.post(`/imports/${id}/revert`), onSuccess: () => toast.success('Impor dibatalkan.'), onError: (e) => toast.error(e.message), onSettled: () => setUndo(undefined) })
   return (
-    <Card title="Riwayat impor">
+    <Card title="Riwayat impor data customer">
       {q.isError ? (
         <ErrorBox error={q.error} retry={() => q.refetch()} />
       ) : !q.data ? (
         <Skeleton rows={3} />
       ) : q.data.length === 0 ? (
-        <Empty title="Belum ada impor">Berkas yang sudah diimpor tercatat di sini dan bisa dibatalkan.</Empty>
+        <Empty title="Belum ada impor">Berkas data customer yang sudah diimpor tercatat di sini dan bisa dibatalkan.</Empty>
       ) : (
         <ul>
           {q.data.map((i) => (
@@ -77,7 +77,7 @@ function History() {
                 </span>
               </div>
               <p className="num text-[13.5px] text-muted">
-                {angka(i.customers_new)} pelanggan baru, {angka(i.orders_new)} pesanan baru, {angka(i.messages)} pesan dijadwalkan
+                {angka(i.customers_new)} customer baru, {angka(i.orders_new)} pesanan baru, {angka(i.messages)} pesan dijadwalkan
               </p>
               {i.status === 'reverted' ? (
                 <Chip>Dibatalkan</Chip>
@@ -94,7 +94,7 @@ function History() {
       )}
       {undo && (
         <Confirm title="Batalkan impor ini?" ok="Batalkan impor" bad busy={revert.isPending} onOk={() => revert.mutate(undo.id)} onClose={() => setUndo(undefined)}>
-          {angka(undo.orders_new)} pesanan dari {undo.file_name} dihapus, dan pesan yang belum terkirim dibuang. Pelanggan yang sudah dikirimi pesan atau punya catatan tetap disimpan.
+          {angka(undo.orders_new)} pesanan dari {undo.file_name} dihapus, dan pesan yang belum terkirim dibuang. Customer yang sudah dikirimi pesan atau punya catatan tetap disimpan.
         </Confirm>
       )}
     </Card>
