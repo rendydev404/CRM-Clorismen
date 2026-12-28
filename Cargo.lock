@@ -453,6 +453,7 @@ dependencies = [
  "calamine",
  "chrono",
  "csv",
+ "futures-util",
  "hex",
  "hmac",
  "mime_guess",

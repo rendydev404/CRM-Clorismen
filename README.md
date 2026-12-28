@@ -20,7 +20,7 @@ Mengubah tampilan: biarkan server menyala, lalu `pnpm dev` di folder `web` dan b
 
 1. Isi `SENDWIA_API_KEY` dan `SENDWIA_ACCOUNT` di `.env` (lihat `.env.example`), lalu nyalakan ulang server. Template diambil otomatis dari SendWia tiap 10 menit, dan admin mengelolanya di menu Template.
 2. Di server produksi isi `SENDWIA_KIRIM=true`. Selain itu antrean tidak pernah mengirim, supaya data contoh tidak sampai ke orang sungguhan. "Kirim tes" tetap bisa.
-3. Di SendWia, tambahkan webhook `<PUBLIC_URL>/api/webhooks/sendwia` untuk nomor itu dengan event `message.status`, `message.failed`, dan `contact.opted_out`, lalu isi rahasianya di `SENDWIA_WEBHOOK_SECRET`. Tanpa webhook pesan tetap terkirim, tetapi status sampai, dibaca, dan balasan STOP tidak masuk. Webhook ChatGerCep yang sudah ada jangan dihapus.
+3. Di SendWia, tambahkan webhook `<PUBLIC_URL>/api/webhooks/sendwia` untuk nomor itu dengan event `message.received`, `message.sent_from_phone`, `message.sent_by_agent`, `message.status`, `message.failed`, dan `contact.opted_out`, lalu isi rahasianya di `SENDWIA_WEBHOOK_SECRET`. Tanpa webhook pesan tetap terkirim, tetapi status sampai, dibaca, dan balasan STOP tidak masuk, dan chat baru hanya diperiksa tiap menit. Webhook ChatGerCep yang sudah ada jangan dihapus.
 4. Di menu Otomasi WhatsApp: kirim tes ke nomor sendiri, baru nyalakan pengirimannya.
 
 ## Pesan otomatis dan ERP
@@ -56,6 +56,7 @@ $env:DATABASE_URL = "postgres://postgres@127.0.0.1:55442/crm_clorismen"; cargo t
 | `src/templates.rs`, `src/sendwia.rs` | Template dan sambungan ke SendWia |
 | `src/rules.rs`, `src/erp.rs` | Pemilihan pesan otomatis, pesanan dari ERP |
 | `src/chat.rs`, `src/chatgercep.rs` | Layar Chat dan sambungan ke ChatGerCep |
+| `src/live.rs` | Kabar langsung ke browser (SSE), supaya layar tidak perlu bertanya terus |
 | `src/outbox.rs` | Tanda terkirim, sampai, dan dibaca dari SendWia |
 | `src/search.rs` | Pencarian langsung di kotak atas: customer, pesanan, dan chat |
 | `src/customers.rs`, `src/home.rs` | Pelanggan dan Beranda |

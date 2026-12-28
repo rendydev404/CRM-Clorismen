@@ -18,8 +18,6 @@ const GAP_SECONDS: i32 = 15;
 pub struct WaSettings {
     /// Sakelar utama. Mati = pesan hanya mengantre.
     pub enabled: bool,
-    /// CRM juga mengirim ke pembeli website. Bawaannya mati, karena ERP sudah mengirimi mereka.
-    pub website: bool,
     pub daily_limit: i64,
     /// Jam kirim WIB: start_hour <= jam < end_hour.
     pub start_hour: u32,
@@ -29,7 +27,7 @@ pub struct WaSettings {
 }
 impl Default for WaSettings {
     fn default() -> Self {
-        Self { enabled: false, website: false, daily_limit: 200, start_hour: 8, end_hour: 20, paused_reason: String::new() }
+        Self { enabled: false, daily_limit: 200, start_hour: 8, end_hour: 20, paused_reason: String::new() }
     }
 }
 
@@ -127,7 +125,7 @@ pub async fn tick(st: &AppState) -> anyhow::Result<bool> {
     }
     skip_opted_out(&mut tx).await?;
     // Diperiksa lagi tepat sebelum dikirim: pesanannya bisa saja baru dibayar.
-    rules::drop_stale(&mut tx, &kinds, s.website).await?;
+    rules::drop_stale(&mut tx, &kinds).await?;
     // Ditandai "sending" dan disimpan SEBELUM memanggil SendWia: bila server mati di tengah jalan, pesannya tidak terkirim dua kali.
     let next: Option<(i64, i64, Option<i64>, i32, i32, String)> = sqlx::query_as("update wa_messages set status = 'sending', attempts = attempts + 1, sent_at = now() where id = (
         select id from wa_messages where status = 'scheduled' and send_at <= now() and kind = any($1) order by array_position($1, kind), send_at, id limit 1 for update skip locked) returning id, customer_id, order_id, attempts, round, kind").bind(&kinds).fetch_optional(&mut *tx).await?;
@@ -192,8 +190,10 @@ pub async fn worker(st: AppState) {
         if let Err(e) = sqlx::query(stuck).execute(&st.db).await {
             tracing::error!("antrean WhatsApp: {e}");
         }
-        if let Err(e) = tick(&st).await {
-            tracing::error!("antrean WhatsApp: {e:#}");
+        match tick(&st).await {
+            Ok(true) => st.tell("wa"),
+            Ok(false) => {}
+            Err(e) => tracing::error!("antrean WhatsApp: {e:#}"),
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
@@ -382,7 +382,7 @@ async fn cancel(_: User, State(st): State<AppState>, Path(id): Path<i64>) -> Api
 }
 
 // ---------------------------------------------------------------------------
-// Webhook SendWia: status pesan dan permintaan berhenti. Pesan masuk dari pembeli sengaja diabaikan (urusan ChatGerCep).
+// Webhook SendWia: status pesan, permintaan berhenti, dan tanda ada pesan baru.
 
 /// "t=<detik>,v1=<hex>": HMAC-SHA256 dari "<t>.<isi>". Kiriman ulang diterima sampai tiga hari.
 fn signed(secret: &str, header: &str, body: &[u8], now: i64) -> bool {
@@ -409,7 +409,10 @@ async fn webhook(State(st): State<AppState>, headers: HeaderMap, body: Bytes) ->
         "message.status" | "message.failed" => {
             let (Some(id), Some(status)) = (d["message_id"].as_str(), if kind == "message.failed" { Some("failed") } else { d["status"].as_str() }) else { return Ok(StatusCode::OK) };
             let error = (status == "failed").then(|| d["error"]["message"].as_str().unwrap_or("Pesan gagal terkirim tanpa keterangan dari Meta.").chars().take(400).collect::<String>());
-            crate::outbox::update(&st.db, id, status, error.as_deref()).await?;
+            // Pesan yang belum dikenal: balasan AI atau admin yang baru saja terkirim.
+            if !crate::outbox::update(&st, id, status, error.as_deref()).await? {
+                st.chat_wake.notify_one();
+            }
             // Kabar bisa mendahului jawaban kirim: tunggu sebentar bila masih ada pesan yang sedang dikirim.
             for wait in [0, 1500] {
                 tokio::time::sleep(Duration::from_millis(wait)).await;
@@ -417,11 +420,16 @@ async fn webhook(State(st): State<AppState>, headers: HeaderMap, body: Bytes) ->
                 let known = sqlx::query_scalar::<_, i64>("with u as (update wa_messages set status = $2, error = $3 where external_id = $1 and case $2 when 'delivered' then status = 'sent' when 'read' then status in ('sent', 'delivered') when 'failed' then status = 'sent' else false end)
                     select count(*) from wa_messages where external_id = $1 or status = 'sending'").bind(id).bind(status).bind(&error).fetch_one(&st.db).await?;
                 let saved: bool = sqlx::query_scalar("select exists(select 1 from wa_messages where external_id = $1)").bind(id).fetch_one(&st.db).await?;
+                if saved {
+                    st.tell("wa");
+                }
                 if saved || known == 0 {
                     break;
                 }
             }
         }
+        // Isinya tetap diambil dari ChatGerCep, supaya sama persis dengan yang dibaca AI. Kabar ini hanya membangunkan penyalinnya.
+        "message.received" | "message.sent_from_phone" | "message.sent_by_agent" => st.chat_wake.notify_one(),
         "contact.opted_out" => {
             if let Some(key) = d["phone"].as_str().and_then(phone::key) {
                 sqlx::query("update customers set opted_out = true where phone_key = $1").bind(key).execute(&st.db).await?;

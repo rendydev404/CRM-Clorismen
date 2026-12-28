@@ -1,6 +1,6 @@
 //! Pesan otomatis: sistem memilih jenis pesan dari keadaan pesanan. Satu orang paling banyak satu pesan per hari,
 //! dan satu jenis pesan hanya sekali untuk pesanan yang sama (dijaga kunci unik di database).
-use crate::{auth::{Admin, User}, error::{ApiResult, AppError}, state::AppState, templates::{self, WaTemplate}, wa};
+use crate::{auth::{Admin, User}, error::{ApiResult, AppError}, state::AppState, templates::{self, WaTemplate}};
 use axum::{Json, Router, extract::{Path, State}, http::StatusCode, routing::put};
 use serde::{Deserialize, Serialize};
 use sqlx::{AssertSqlSafe, PgConnection, PgPool};
@@ -15,34 +15,38 @@ struct Rule {
     gap: &'static str,
     /// Bagian nama template yang cocok, untuk pilihan awal.
     hint: &'static str,
+    /// Bagian nama template sejenis, untuk mengenali pesan yang sudah dikirim ERP.
+    same: &'static str,
 }
 /// Urutan = yang didahulukan bila satu orang memenuhi beberapa syarat.
 const RULES: [Rule; 4] = [
     Rule {
-        kind: "unpaid", gap: "1 day", hint: "belum_selesai",
+        kind: "unpaid", gap: "1 day", hint: "belum_selesai", same: "belum_selesai",
         when: "o.status = 'unpaid' and o.ordered_at between now() - interval '3 days' and now() - interval '2 hours'
             and not exists (select 1 from orders n where n.customer_id = c.id and not n.cancelled and n.ordered_at >= o.ordered_at)",
     },
     Rule {
-        kind: "shipped", gap: "1 day", hint: "resi_pesanan",
+        kind: "shipped", gap: "1 day", hint: "resi_pesanan", same: "resi_pesanan",
         when: "not o.cancelled and o.tracking <> '' and o.status in ('packed', 'shipped') and o.ordered_at > now() - interval '30 days' and coalesce(o.shipped_at, o.ordered_at) > now() - interval '5 days'",
     },
     Rule {
-        kind: "thanks", gap: "1 day", hint: "terima_kasih_pembeli",
+        kind: "thanks", gap: "1 day", hint: "terima_kasih_pembeli", same: "terima_kasih",
         // Tidak menyusul kabar resi, dan tidak berulang untuk orang yang belanja beberapa kali dalam seminggu.
         when: "not o.cancelled and o.status is distinct from 'refund' and o.ordered_at > now() - interval '7 days'
             and not exists (select 1 from wa_messages q where q.customer_id = c.id and q.kind in ('thanks', 'shipped') and q.sent_at > now() - interval '7 days')",
     },
     Rule {
-        kind: "repeat", gap: "14 days", hint: "beli_lagi",
+        kind: "repeat", gap: "14 days", hint: "beli_lagi", same: "beli_lagi",
         when: "not o.cancelled and o.status is distinct from 'refund' and o.ordered_at = c.last_order_at and o.ordered_at between now() - interval '45 days' and now() - interval '30 days'
             and not exists (select 1 from chats h where h.phone_key = c.phone_key and h.last_at > now() - interval '3 days')",
     },
 ];
 
-/// Pesanan `o` milik `c` masih pantas dikirimi jenis ini. `website`: CRM juga menangani pembeli website (bawaannya ERP yang mengirim).
-fn fits(r: &Rule, website: bool) -> String {
-    format!("(o.auto and not c.opted_out and c.phone_key ~ '^8[0-9]{{8,12}}$'{} and {})", if website { "" } else { " and o.channel <> 'website'" }, r.when)
+/// Pesanan `o` milik `c` masih pantas dikirimi jenis ini. Pesan sejenis yang sudah dikirim dari luar CRM (ERP) sejak pesanannya dibuat tidak diulang.
+fn fits(r: &Rule) -> String {
+    format!("(o.auto and not c.opted_out and c.phone_key ~ '^8[0-9]{{8,12}}$' and {}
+        and not exists (select 1 from wa_outbox s join wa_templates t on t.sendwia_id = s.template_id where s.phone_key = c.phone_key and s.at >= o.ordered_at and s.status <> 'failed' and strpos(t.name, '{}') > 0
+            and not exists (select 1 from wa_messages p where p.external_id = s.message_id)))", r.when, r.same)
 }
 
 #[derive(sqlx::FromRow)]
@@ -63,8 +67,8 @@ pub async fn ready(db: &PgPool) -> sqlx::Result<Vec<(&'static str, WaTemplate)>>
 }
 
 /// Buang antrean yang sudah tidak pantas (sudah dibayar, sudah beli lagi, aturannya dimatikan). Yang diminta orang lewat "Kirim lagi" dibiarkan.
-pub async fn drop_stale(conn: &mut PgConnection, kinds: &[&str], website: bool) -> sqlx::Result<()> {
-    let still = RULES.iter().filter(|r| kinds.contains(&r.kind)).map(|r| format!("(w.kind = '{}' and {})", r.kind, fits(r, website))).collect::<Vec<_>>();
+pub async fn drop_stale(conn: &mut PgConnection, kinds: &[&str]) -> sqlx::Result<()> {
+    let still = RULES.iter().filter(|r| kinds.contains(&r.kind)).map(|r| format!("(w.kind = '{}' and {})", r.kind, fits(r))).collect::<Vec<_>>();
     let still = if still.is_empty() { "false".to_string() } else { still.join(" or ") };
     let gone = format!("w.status = 'scheduled' and w.round = 0 and not exists (select 1 from orders o join customers c on c.id = o.customer_id where o.id = w.order_id and ({still}))");
     // Yang pernah dicoba dikirim tidak dihapus: mungkin saja sebenarnya terkirim.
@@ -77,15 +81,14 @@ pub async fn drop_stale(conn: &mut PgConnection, kinds: &[&str], website: bool) 
 pub async fn plan(st: &AppState) -> anyhow::Result<HashSet<i64>> {
     let ready = ready(&st.db).await?;
     let kinds: Vec<&str> = ready.iter().map(|r| r.0).collect();
-    let website = wa::settings(&st.db).await?.website;
     let mut tx = st.db.begin().await?;
     // Satu perencana saja: dua yang bersamaan bisa memilih dua pesan berbeda untuk orang yang sama.
     sqlx::query("select pg_advisory_xact_lock(77011)").execute(&mut *tx).await?;
-    drop_stale(&mut tx, &kinds, website).await?;
+    drop_stale(&mut tx, &kinds).await?;
     let picks = RULES.iter().enumerate().filter(|(_, r)| kinds.contains(&r.kind)).map(|(i, r)| {
         format!("select o.id, o.customer_id, o.ordered_at, '{kind}' as kind, {i} as rank from orders o join customers c on c.id = o.customer_id where {fits}
             and not exists (select 1 from wa_messages p where p.customer_id = c.id and (p.status in ('scheduled', 'sending') or p.sent_at > now() - interval '{gap}'))
-            and not exists (select 1 from wa_messages p where p.order_id = o.id and p.kind = '{kind}')", kind = r.kind, fits = fits(r, website), gap = r.gap)
+            and not exists (select 1 from wa_messages p where p.order_id = o.id and p.kind = '{kind}')", kind = r.kind, fits = fits(r), gap = r.gap)
     }).collect::<Vec<_>>();
     let added = if picks.is_empty() {
         vec![]
@@ -177,21 +180,11 @@ async fn save(_: Admin, State(st): State<AppState>, Path(kind): Path<String>, Js
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Debug, Deserialize, TS)]
-#[ts(export)]
-pub struct WaWebsiteInput {
-    pub website: bool,
-}
-async fn website(_: Admin, State(st): State<AppState>, Json(input): Json<WaWebsiteInput>) -> ApiResult<StatusCode> {
-    wa::merge(&st.db, serde_json::json!({"website": input.website})).await?;
-    plan(&st).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
 /// Pilih ulang sekarang juga, tanpa menunggu putaran berikutnya.
 async fn replan(_: User, State(st): State<AppState>) -> ApiResult<Json<usize>> {
     Ok(Json(plan(&st).await?.len()))
 }
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/wa/rules/{kind}", put(save)).route("/wa/website", put(website)).route("/wa/plan", axum::routing::post(replan))
+    Router::new().route("/wa/rules/{kind}", put(save)).route("/wa/plan", axum::routing::post(replan))
 }

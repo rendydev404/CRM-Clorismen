@@ -4,11 +4,7 @@ export type WaSettings = {
 /**
  * Sakelar utama. Mati = pesan hanya mengantre.
  */
-enabled: boolean, 
-/**
- * CRM juga mengirim ke pembeli website. Bawaannya mati, karena ERP sudah mengirimi mereka.
- */
-website: boolean, daily_limit: number, 
+enabled: boolean, daily_limit: number, 
 /**
  * Jam kirim WIB: start_hour <= jam < end_hour.
  */

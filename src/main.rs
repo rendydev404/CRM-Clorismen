@@ -28,7 +28,12 @@ async fn run() -> anyhow::Result<()> {
     let bind = st.cfg.bind.clone();
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!("CRM Clorismen siap di {}", st.cfg.public_url);
-    axum::serve(listener, app(st).into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(shutdown()).await?;
+    let closing = st.closing.clone();
+    let stop = async move {
+        shutdown().await;
+        closing.send_replace(true);
+    };
+    axum::serve(listener, app(st).into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(stop).await?;
     Ok(())
 }
 

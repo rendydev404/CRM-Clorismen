@@ -10,12 +10,13 @@ import type { ChatPage } from '@/api/types/ChatPage'
 import type { ChatRow } from '@/api/types/ChatRow'
 import type { ChatThread } from '@/api/types/ChatThread'
 import { angka, isoDate, jam, rp, tgl, tglPendek, today } from '@/lib/format'
+import { useLive } from '@/lib/live'
 import { chatRoute } from '@/router'
 import { Button, Chip, cx, Empty, ErrorBox, Skeleton, Textarea } from '@/ui'
 import { Search } from '@/ui/Search'
 
-/** Selama layarnya terlihat. Server menyamakan dengan ChatGerCep paling sering tiap 3 detik, berapa pun layar yang terbuka. */
-const EVERY = 5_000
+/** Pesan baru dikabari server saat itu juga. Bertanya berkala hanya cadangan, dan baru sering bila sambungannya putus. */
+const useEvery = () => (useLive() ? 60_000 : 5_000)
 const WHO: Record<string, string> = { ai: 'AI', admin: 'Admin' }
 const LABEL: Record<string, string> = { ai: 'AI ChatGerCep', admin: 'Admin', crm: 'Pesan otomatis dari CRM' }
 
@@ -23,10 +24,11 @@ export default function Chat() {
   const s = chatRoute.useSearch()
   const go = chatRoute.useNavigate()
   const [limit, setLimit] = useState(30)
+  const every = useEvery()
   const q = useQuery({
     queryKey: ['chats', s.q, s.waiting, limit],
     queryFn: ({ signal }) => api.get<ChatPage>('/chats', { q: s.q, waiting: s.waiting, limit }, signal),
-    refetchInterval: EVERY,
+    refetchInterval: every,
     placeholderData: keepPreviousData,
   })
   const d = q.data
@@ -132,10 +134,11 @@ const when = (at: string) => (isoDate(at) === today() ? jam(at) : tglPendek(isoD
 function Thread({ id }: { id: number }) {
   const s = chatRoute.useSearch()
   const [limit, setLimit] = useState(50)
+  const every = useEvery()
   const q = useQuery({
     queryKey: ['chat', id, limit],
     queryFn: ({ signal }) => api.get<ChatThread>(`/chats/${id}`, { limit }, signal),
-    refetchInterval: EVERY,
+    refetchInterval: every,
     placeholderData: keepPreviousData,
   })
   const reply = useMutation({ mutationFn: (text: string) => api.post(`/chats/${id}/reply`, { text }), onError: (e) => toast.error(e.message, { duration: 9000 }) })

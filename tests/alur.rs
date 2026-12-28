@@ -495,7 +495,7 @@ async fn template_ditambah_diubah_dan_dihapus(pool: PgPool) {
     assert_eq!(u.call("POST", "/wa/templates/sync", json!({})).await.1.as_array().unwrap().len(), 3);
     // CS hanya melihat.
     let cs = u.login("cs@uji.test").await;
-    for (m, p) in [("POST", "/wa/templates".to_string()), ("POST", "/wa/templates/sync".into()), ("PUT", format!("/wa/templates/{used}")), ("DELETE", format!("/wa/templates/{image}")), ("PUT", "/wa/rules/thanks".into()), ("PUT", "/wa/website".into()), ("PUT", "/wa/limits".into())] {
+    for (m, p) in [("POST", "/wa/templates".to_string()), ("POST", "/wa/templates/sync".into()), ("PUT", format!("/wa/templates/{used}")), ("DELETE", format!("/wa/templates/{image}")), ("PUT", "/wa/rules/thanks".into()), ("PUT", "/wa/limits".into())] {
         assert_eq!(send(&u.app, m, &p, &cs, Some(new("name", json!("coba_cs")))).await.0, StatusCode::FORBIDDEN, "{m} {p}");
     }
 }
@@ -697,8 +697,8 @@ async fn sistem_memilih_pesan_dari_keadaan_pesanan(pool: PgPool) {
     let save = async |rows: &[crm::erp::ErpOrder], items: Vec<crm::erp::ErpItem>| { let mut tx = db.begin().await.unwrap(); crm::erp::store(&mut tx, rows, items).await.unwrap(); tx.commit().await.unwrap(); };
     save(&rows, items.clone()).await;
     let queue = async || sqlx::query_as::<_, (String, String)>("select c.name, w.kind from wa_messages w join customers c on c.id = w.customer_id where w.status = 'scheduled' order by c.phone_key").fetch_all(db).await.unwrap().into_iter().map(|r| format!("{} {}", r.0, r.1)).collect::<Vec<_>>();
-    assert_eq!(crm::rules::plan(&u.st).await.unwrap().len(), 5);
-    assert_eq!(queue().await, ["Orang 1 unpaid", "Orang 2 shipped", "Orang 3 thanks", "Orang 4 repeat", "Orang 8 thanks"]);
+    assert_eq!(crm::rules::plan(&u.st).await.unwrap().len(), 6);
+    assert_eq!(queue().await, ["Orang 1 unpaid", "Orang 2 shipped", "Orang 3 thanks", "Orang 4 repeat", "Orang 6 thanks", "Orang 8 thanks"], "pembeli website ikut");
     assert!(crm::rules::plan(&u.st).await.unwrap().is_empty(), "tidak dipilih dua kali");
     // Belum dibayar tidak dihitung sebagai belanja, dan membaca ulang data yang sama tidak mengubah apa pun.
     save(&rows, items).await;
@@ -708,16 +708,25 @@ async fn sistem_memilih_pesan_dari_keadaan_pesanan(pool: PgPool) {
     save(&[erp_order(1, "6281200000001", "paid", 3)], vec![]).await;
     sqlx::query("insert into chats (phone_key, phone, remote_id, last_by, last_at) values ('81200000004', '6281200000004', 1, 'ai', now())").execute(db).await.unwrap();
     crm::rules::plan(&u.st).await.unwrap();
+    assert_eq!(queue().await, ["Orang 1 thanks", "Orang 2 shipped", "Orang 3 thanks", "Orang 6 thanks", "Orang 8 thanks"]);
+    // Yang dikirim dari luar CRM (ERP) tidak diulang. Yang gagal, yang jenisnya lain, dan yang lebih lama dari pesanannya tidak dihitung.
+    let sent = async |id: &str, key: &str, template: i64, status: &str, hours: i32| sqlx::query("insert into wa_outbox (message_id, ref, phone_key, status, template_id, at) values ($1, $1, $2, $3, $4, now() - make_interval(hours => $5))").bind(id).bind(key).bind(status).bind(template).bind(hours).execute(db).await.unwrap();
+    sqlx::query("insert into wa_templates (sendwia_id, name, language, category, body, footer, status, params) values (16, 'terima_kasih_pesanan_clorismen', 'id', 'UTILITY', 'Halo', '', 'APPROVED', '[]')").execute(db).await.unwrap();
+    sent("gagal", "81200000006", 16, "failed", 1).await;
+    sent("lama", "81200000006", 16, "read", 30).await;
+    sent("lain", "81200000006", 12, "read", 1).await;
+    crm::rules::plan(&u.st).await.unwrap();
+    assert!(queue().await.contains(&"Orang 6 thanks".to_string()));
+    sent("erp", "81200000006", 16, "delivered", 1).await;
+    crm::rules::plan(&u.st).await.unwrap();
     assert_eq!(queue().await, ["Orang 1 thanks", "Orang 2 shipped", "Orang 3 thanks", "Orang 8 thanks"]);
     sqlx::query("delete from chats").execute(db).await.unwrap();
 
-    // Jenis yang dimatikan keluar dari antrean; dinyalakan lagi, dipilih lagi. Pembeli website baru ikut bila ERP tidak lagi mengirimi mereka.
+    // Jenis yang dimatikan keluar dari antrean; dinyalakan lagi, dipilih lagi.
     assert_eq!(u.call("PUT", "/wa/rules/thanks", json!({"enabled": false})).await.0, StatusCode::NO_CONTENT);
     assert_eq!(queue().await, ["Orang 2 shipped", "Orang 4 repeat"]);
     assert_eq!(u.call("PUT", "/wa/rules/thanks", json!({"enabled": true})).await.0, StatusCode::NO_CONTENT);
-    assert_eq!(u.call("PUT", "/wa/website", json!({"website": true})).await.0, StatusCode::NO_CONTENT);
-    assert_eq!(queue().await, ["Orang 1 thanks", "Orang 2 shipped", "Orang 3 thanks", "Orang 4 repeat", "Orang 6 thanks", "Orang 8 thanks"]);
-    assert_eq!(u.call("PUT", "/wa/website", json!({"website": false})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(queue().await, ["Orang 1 thanks", "Orang 2 shipped", "Orang 3 thanks", "Orang 4 repeat", "Orang 8 thanks"]);
 
     // Yang mendesak dikirim dulu, dengan isi pesanannya sendiri.
     assert_eq!(u.limits(json!({})).await.0, StatusCode::OK);
@@ -732,6 +741,8 @@ async fn sistem_memilih_pesan_dari_keadaan_pesanan(pool: PgPool) {
     crm::rules::plan(&u.st).await.unwrap();
     assert!(queue().await.is_empty());
     sqlx::query("update wa_messages set sent_at = sent_at - interval '25 hours'").execute(db).await.unwrap();
+    // Kiriman CRM sendiri juga tercatat di SendWia, tetapi tidak dianggap kiriman ERP.
+    sqlx::query("insert into wa_outbox (message_id, ref, phone_key, status, template_id, at) select w.external_id, w.external_id, c.phone_key, 'read', 12, now() from wa_messages w join customers c on c.id = w.customer_id where c.name = 'Orang 3'").execute(db).await.unwrap();
     crm::rules::plan(&u.st).await.unwrap();
     assert_eq!(queue().await, ["Orang 3 shipped"]);
     // Minta berhenti: antreannya langsung dibuang.
@@ -806,4 +817,68 @@ async fn pencarian_cepat(pool: PgPool) {
     sqlx::query("insert into customers (phone_key, name, phone, channel) values ('8980000001', 'Tono', '08980000001', 'retail')").execute(&u.st.db).await.unwrap();
     let r = u.get("/search?q=tono").await;
     assert_eq!((r["customers"][0]["name"].as_str(), r["customers"].as_array().unwrap().len(), r["more"].as_bool()), (Some("Tono"), 6, Some(true)));
+}
+
+/// Sambungan kabar langsung seperti yang dibuka browser.
+struct Kabar(axum::body::BodyDataStream);
+impl Kabar {
+    async fn open(u: &Uji) -> Self {
+        let r = Request::builder().uri("/api/events").header(header::COOKIE, &u.cookie).header(header::ACCEPT_ENCODING, "gzip, br").body(Body::empty()).unwrap();
+        let r = u.app.clone().oneshot(r).await.unwrap();
+        assert_eq!((r.status(), r.headers()[header::CONTENT_TYPE].to_str().unwrap(), r.headers().get(header::CONTENT_ENCODING)), (StatusCode::OK, "text/event-stream", None), "tidak dikompres, supaya tidak tertahan");
+        Self(r.into_body().into_data_stream())
+    }
+    /// Topik berikutnya. None = sambungan ditutup server.
+    async fn next(&mut self) -> Option<String> {
+        use futures_util::StreamExt;
+        let b = tokio::time::timeout(std::time::Duration::from_secs(10), self.0.next()).await.expect("kabar tidak datang")?.unwrap();
+        Some(String::from_utf8(b.to_vec()).unwrap().trim().trim_start_matches("data: ").to_string())
+    }
+}
+
+#[sqlx::test]
+async fn chat_baru_dikabari_lewat_webhook(pool: PgPool) {
+    let (chat, db) = chatgercep().await;
+    let u = Uji::new(pool, Config { chat: Some(chat), ..Config::for_test() }).await;
+    let (s, _, _) = send(&u.app, "GET", "/events", "", None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let now = chrono::Utc::now().timestamp();
+    let msg = |id: i64, role: &str, text: &str, at: i64| json!({"id": id.to_string(), "peran": role, "teks": text, "waktu": at});
+    let talk = |m: Vec<Value>| vec![json!({"id": "11", "telepon": "6285700001111", "nama": "Dewi", "bot": "aktif", "jeda": 0, "m": m})];
+    *db.lock().unwrap() = talk(vec![msg(1, "pelanggan", "halo", now - 60)]);
+    let worker = tokio::spawn(crm::chat::worker(u.st.clone()));
+    let mut k = Kabar::open(&u).await;
+    assert_eq!(k.next().await.as_deref(), Some("live"));
+    while u.count("select count(*) from chat_messages").await < 1 { tokio::time::sleep(std::time::Duration::from_millis(20)).await; }
+    let mut k = Kabar::open(&u).await;
+    assert_eq!(k.next().await.as_deref(), Some("live"));
+
+    // Pesan baru: tanpa webhook tidak terlihat (tidak bertanya terus), dengan webhook langsung tersalin dan browser dikabari.
+    *db.lock().unwrap() = talk(vec![msg(1, "pelanggan", "halo", now - 60), msg(2, "pelanggan", "ada promo?", now)]);
+    u.get("/chats").await;
+    assert_eq!(u.count("select count(*) from chat_messages").await, 1);
+    assert_eq!(u.hook("message.received", json!({"text": "ada promo?"}), "salah").await, StatusCode::FORBIDDEN);
+    let start = std::time::Instant::now();
+    assert_eq!(u.hook("message.received", json!({"text": "ada promo?"}), "rahasia-uji").await, StatusCode::OK);
+    assert_eq!(k.next().await.as_deref(), Some("chat"));
+    assert!(start.elapsed() < std::time::Duration::from_secs(3), "{:?}", start.elapsed());
+    assert_eq!(u.count("select count(*) from chat_messages").await, 2);
+
+    // Balasan AI hanya terlihat dari status pesan yang belum dikenal. ChatGerCep mencatatnya sedikit terlambat.
+    assert_eq!(u.hook("message.status", json!({"message_id": "baru", "status": "sent"}), "rahasia-uji").await, StatusCode::OK);
+    tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+    *db.lock().unwrap() = talk(vec![msg(1, "pelanggan", "halo", now - 60), msg(2, "pelanggan", "ada promo?", now), msg(3, "ai", "Belum ada Kak", now + 1)]);
+    assert_eq!(k.next().await.as_deref(), Some("chat"));
+    assert_eq!(u.count("select count(*) from chat_messages").await, 3);
+
+    // Status pesan yang sudah dikenal langsung dikabarkan. Kabar yang sama dua kali tidak membangunkan siapa pun.
+    sqlx::query("insert into wa_outbox (message_id, ref, phone_key, status, at, chat_message_id) values ('baru', 'r', '85700001111', 'sent', now(), 3)").execute(&u.st.db).await.unwrap();
+    for _ in 0..2 {
+        assert_eq!(u.hook("message.status", json!({"message_id": "baru", "status": "read"}), "rahasia-uji").await, StatusCode::OK);
+    }
+    assert_eq!(k.next().await.as_deref(), Some("chat"));
+    // Server dimatikan: sambungannya ditutup, tidak menahan pemasangan versi baru.
+    u.st.closing.send_replace(true);
+    assert_eq!(k.next().await, None);
+    worker.abort();
 }

@@ -10,6 +10,11 @@ use ts_rs::TS;
 
 /// Layar yang terbuka di banyak perangkat tetap hanya memicu satu pengambilan per sekian detik.
 const FRESH: Duration = Duration::from_secs(3);
+/// Bila kabar pesan baru datang lewat webhook, membuka layar Chat tidak perlu selalu bertanya ke ChatGerCep.
+const FRESH_LIVE: Duration = Duration::from_secs(60);
+/// Webhook sampai di sini dan di ChatGerCep bersamaan, jadi diberi waktu mencatatnya. Bila belum ada juga, dicoba lagi.
+const SETTLE: Duration = Duration::from_millis(600);
+const TRIES: u8 = 3;
 /// Setelah ini WhatsApp hanya menerima template, bukan balasan biasa.
 const WINDOW_HOURS: i64 = 24;
 /// Jeda AI saat admin mengambil alih, dan setelah admin membalas. Jeda bawaan ChatGerCep setelah balasan bisa hanya satu menit.
@@ -39,12 +44,12 @@ fn ai(c: &Conversation) -> (&'static str, Option<DateTime<Utc>>) {
 
 type Known = HashMap<String, (i64, i32, DateTime<Utc>, String, Option<DateTime<Utc>>)>;
 
-/// Samakan dengan ChatGerCep. `force`: jangan memakai hasil yang baru saja diambil.
-pub async fn sync(st: &AppState, force: bool) -> Result<(), Rejected> {
-    let Some(c) = &st.cfg.chat else { return Ok(()) };
+/// Samakan dengan ChatGerCep. `force`: jangan memakai hasil yang baru saja diambil. true = ada yang berubah.
+pub async fn sync(st: &AppState, force: bool) -> Result<bool, Rejected> {
+    let Some(c) = &st.cfg.chat else { return Ok(false) };
     let mut last = st.chat_sync.lock().await;
-    if let Some((at, result)) = &*last && at.elapsed() < FRESH && !force {
-        return result.clone();
+    if let Some((at, result)) = &*last && at.elapsed() < (if st.realtime() && result.is_ok() { FRESH_LIVE } else { FRESH }) && !force {
+        return result.clone().map(|()| false);
     }
     let result = pull(st, c).await.map_err(|e| match e.downcast::<PullError>() {
         Ok(PullError(r)) => r,
@@ -53,7 +58,10 @@ pub async fn sync(st: &AppState, force: bool) -> Result<(), Rejected> {
             Rejected { code: "db".into(), text: "Chat terbaru belum bisa disimpan. Coba lagi sebentar.".into() }
         }
     });
-    *last = Some((Instant::now(), result.clone()));
+    *last = Some((Instant::now(), result.clone().map(|_| ())));
+    if result == Ok(true) {
+        st.tell("chat");
+    }
     result
 }
 #[derive(Debug, thiserror::Error)]
@@ -65,7 +73,7 @@ impl From<Rejected> for PullError {
     }
 }
 
-async fn pull(st: &AppState, c: &ChatGercep) -> anyhow::Result<()> {
+async fn pull(st: &AppState, c: &ChatGercep) -> anyhow::Result<bool> {
     let mut changed: Vec<(Conversation, String, bool)> = vec![];
     let mut after: Option<String> = None;
     // Terbaru dulu. Berhenti di halaman pertama yang semuanya sudah tersimpan.
@@ -94,10 +102,11 @@ async fn pull(st: &AppState, c: &ChatGercep) -> anyhow::Result<()> {
         crate::outbox::spawn(st);
     }
     // Yang terlama dulu: bila terputus di tengah, sisanya tetap di urutan teratas dan ditemukan lagi di putaran berikutnya.
+    let any = !changed.is_empty();
     for (r, key, news) in changed.into_iter().rev() {
         store(st, c, &r, &key, news).await?;
     }
-    Ok(())
+    Ok(any)
 }
 
 async fn store(st: &AppState, c: &ChatGercep, r: &Conversation, key: &str, news: bool) -> anyhow::Result<()> {
@@ -152,22 +161,39 @@ async fn merge_echoes(conn: &mut PgConnection, chat: i64, seen: i64) -> sqlx::Re
     Ok(())
 }
 
-/// Tetap menyalin walau layarnya tidak dibuka, supaya riwayat lengkap dan angka "perlu dibalas" di menu benar.
+/// Menyalin begitu ada kabar dari webhook, walau layarnya tidak dibuka. Tanpa kabar, tetap diperiksa sesekali untuk yang terlewat.
 pub async fn worker(st: AppState) {
     if st.cfg.chat.is_none() {
         return;
     }
-    let mut last = String::new();
+    // tries: sisa percobaan mencari pesan yang dikabarkan webhook. 0 = pemeriksaan berkala.
+    let (mut last, mut left, mut tries) = (String::new(), false, 0);
     loop {
-        let now = sync(&st, false).await.err().map(|e| e.text).unwrap_or_default();
-        if now != last && !now.is_empty() {
-            tracing::warn!("chat: {now}");
+        let now = sync(&st, tries > 0).await;
+        let problem = now.as_ref().err().map(|e| e.text.clone()).unwrap_or_default();
+        if problem != last && !problem.is_empty() {
+            tracing::warn!("chat: {problem}");
         }
-        last = now;
-        if let Err(e) = crate::outbox::sync(&st).await {
-            tracing::warn!("status pesan: {e:#}");
+        // Yang baru tersalin sudah dicarikan statusnya oleh `pull`.
+        if tries == 0 || tries == TRIES && now != Ok(true) {
+            left = crate::outbox::sync(&st).await.unwrap_or_else(|e| {
+                tracing::warn!("status pesan: {e:#}");
+                true
+            });
         }
-        tokio::time::sleep(Duration::from_secs(60)).await;
+        tries = if now == Ok(false) { tries.saturating_sub(1) } else { 0 };
+        let rest = match tries {
+            2 => 2,
+            1 => 4,
+            _ if st.realtime() && !left && problem.is_empty() => 300,
+            _ => 60,
+        };
+        last = problem;
+        // Kabar berikutnya selalu didahulukan, juga selagi menunggu percobaan ulang.
+        if tokio::time::timeout(Duration::from_secs(rest), st.chat_wake.notified()).await.is_ok() {
+            tokio::time::sleep(SETTLE).await;
+            tries = TRIES;
+        }
     }
 }
 
@@ -296,7 +322,7 @@ async fn show(_: User, State(st): State<AppState>, Path(id): Path<i64>, Query(q)
 
 async fn thread(st: &AppState, id: i64, limit: i64) -> ApiResult<ChatThread> {
     let chat: ChatRow = sqlx::query_as(sqlx::AssertSqlSafe(format!("select {}{FROM} where ch.id = $1", columns()))).bind(id).fetch_one(&st.db).await?;
-    let messages = sqlx::query_as::<_, ChatMessage>("select m.id, m.by, m.text, coalesce(m.error, case when o.status = 'failed' then coalesce(o.error, 'Ditolak WhatsApp tanpa keterangan.') end) as error, o.status, coalesce(o.template, false) as template, m.at
+    let messages = sqlx::query_as::<_, ChatMessage>("select m.id, m.by, m.text, coalesce(m.error, case when o.status = 'failed' then coalesce(o.error, 'Ditolak WhatsApp tanpa keterangan.') end) as error, o.status, coalesce(o.template_id is not null, false) as template, m.at
         from chat_messages m left join wa_outbox o on o.chat_message_id = m.id where m.chat_id = $1 order by m.id desc limit $2").bind(id).bind(limit + 1).fetch_all(&st.db);
     let at = sqlx::query_scalar::<_, Option<DateTime<Utc>>>("select customer_at from chats where id = $1").bind(id).fetch_one(&st.db);
     let customer = sqlx::query_as::<_, ChatCustomer>("select c.id, c.orders_count, c.total_spent, c.last_order_at, (select summary from orders o where o.customer_id = c.id and not o.cancelled order by o.ordered_at desc, o.id desc limit 1) as last_summary from customers c where c.id = $1").bind(chat.customer_id).fetch_optional(&st.db);

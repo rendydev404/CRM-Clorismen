@@ -15,6 +15,7 @@ import type { WaTemplate } from '@/api/types/WaTemplate'
 import type { WaTestInput } from '@/api/types/WaTestInput'
 import { PageTitle } from '@/app/Shell'
 import { angka, CHANNEL, rp, tglJam } from '@/lib/format'
+import { useLive } from '@/lib/live'
 import { KIND, kindLabel } from '@/lib/rules'
 import { FIELDS } from '@/lib/template'
 import { waRoute } from '@/router'
@@ -34,7 +35,8 @@ const TABS = [
 export default function WhatsApp() {
   const s = waRoute.useSearch()
   const navigate = waRoute.useNavigate()
-  const q = useQuery({ queryKey: ['wa', s], queryFn: ({ signal }) => api.get<WaPage>('/wa', s, signal), placeholderData: keepPreviousData, refetchInterval: 15_000 })
+  const live = useLive()
+  const q = useQuery({ queryKey: ['wa', s], queryFn: ({ signal }) => api.get<WaPage>('/wa', s, signal), placeholderData: keepPreviousData, refetchInterval: live ? 60_000 : 15_000 })
   const d = q.data
   if (q.isError && !d) return <ErrorBox error={q.error} retry={() => q.refetch()} />
   if (!d) return <Skeleton />
@@ -111,7 +113,6 @@ function State({ d }: { d: WaPage }) {
   const [test, setTest] = useState(false)
   const ready = d.rules.filter((r) => r.enabled && !r.problem)
   const toggle = useMutation({ mutationFn: () => api.put<WaSettings>('/wa/enabled', { enabled: !s.enabled }), onSuccess: (r) => toast.success(r.enabled ? 'Pengiriman dinyalakan.' : 'Pengiriman dimatikan.'), onError: (e) => toast.error(e.message) })
-  const website = useMutation({ mutationFn: (on: boolean) => api.put('/wa/website', { website: on }), onError: (e) => toast.error(e.message) })
   const sender = useQuery({ queryKey: ['wa-sender'], queryFn: ({ signal }) => api.get<WaSender | null>('/wa/sender', undefined, signal), enabled: d.connected, staleTime: 60_000, retry: false }).data
   const todo = !d.connected ? 'API key SendWia belum dipasang di server.' : !ready.length ? 'Belum ada jenis pesan yang siap. Pilih templatenya di bawah.' : null
   return (
@@ -154,15 +155,12 @@ function State({ d }: { d: WaPage }) {
         <ul className="grid list-disc gap-1.5 pl-5 text-muted">
           <li>Satu orang paling banyak satu pesan per hari.</li>
           <li>Satu jenis pesan hanya sekali untuk pesanan yang sama.</li>
+          <li>Pesan sejenis yang sudah dikirim ERP tidak diulang.</li>
           <li>Yang membalas STOP tidak dikirimi lagi.</li>
         </ul>
-        <div className="flex items-start gap-3 border-t pt-3">
-          <Switch on={s.website} label="Kirim juga ke pembeli website" busy={!admin || website.isPending} onChange={(on) => website.mutate(on)} />
-          <span>
-            <span className="block font-semibold">Kirim juga ke pembeli website</span>
-            <span className="text-[13px] text-muted">ERP sudah mengirimi mereka. Nyalakan hanya setelah pesan otomatis di ERP dimatikan, supaya tidak dobel.</span>
-          </span>
-        </div>
+        <p className="border-t pt-3 text-[13.5px] text-muted">
+          Berlaku untuk pembeli WhatsApp Retail, Seller, dan website. Pesanannya masuk sendiri dari ERP.
+        </p>
       </div>
       {limits && <Limits s={s} onClose={() => setLimits(false)} />}
       {test && <Test rules={ready} onClose={() => setTest(false)} />}

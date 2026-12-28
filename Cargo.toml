@@ -13,6 +13,7 @@ axum = { version = "0.8.9", features = ["macros", "multipart"] }
 calamine = { version = "0.41", features = ["chrono"] }
 chrono = { version = "0.4", features = ["serde"] }
 csv = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hex = "0.4"
 hmac = "0.13"
 mime_guess = "2"
