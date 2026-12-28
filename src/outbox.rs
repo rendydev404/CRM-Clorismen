@@ -65,28 +65,33 @@ struct Pair {
 /// Isi yang ditanyakan ke SendWia per putaran. Sisanya menyusul semenit kemudian.
 const ASK: usize = 40;
 
-/// Pasangkan pesan SendWia dengan isi chat untuk nomor yang sama. Bila calonnya lebih dari satu, isinya dibandingkan:
+/// Pasangkan pesan SendWia dengan isi chat untuk nomor yang sama. Keduanya dicatat berselisih sekitar 2 detik.
+/// Bila calonnya lebih dari satu, isinya dibandingkan:
 /// tanda "Dibaca" di pesan yang salah lebih buruk daripada tidak ada tanda.
 async fn link(st: &AppState, sw: &SendWia) -> anyhow::Result<()> {
     let pairs: Vec<Pair> = sqlx::query_as("select o.message_id, o.ref, o.template, m.id, m.text from wa_outbox o join chats c on c.phone_key = o.phone_key
-            join chat_messages m on m.chat_id = c.id and m.by <> 'customer' and m.at between o.at - interval '2 minutes' and o.at + interval '2 minutes'
+            join chat_messages m on m.chat_id = c.id and m.by <> 'customer' and m.at between o.at - interval '20 seconds' and o.at + interval '20 seconds'
         where o.chat_message_id is null and not o.checked and not exists (select 1 from wa_outbox x where x.chat_message_id = m.id) and not exists (select 1 from wa_messages w where w.external_id = o.message_id)
-        order by o.at, o.message_id, abs(extract(epoch from o.at - m.at)), m.id").fetch_all(&st.db).await?;
+        order by o.at desc, o.message_id, abs(extract(epoch from o.at - m.at)), m.id").fetch_all(&st.db).await?;
     let mut rivals: HashMap<i64, usize> = HashMap::new();
     for p in &pairs {
         *rivals.entry(p.id).or_default() += 1;
     }
-    let (mut used, mut asked) = (HashSet::new(), 0);
+    let (mut used, mut asked, mut slow) = (HashSet::new(), 0, 0);
     for group in pairs.chunk_by(|a, b| a.message_id == b.message_id) {
         let o = &group[0];
         let found = if group.len() == 1 && rivals[&o.id] == 1 {
             Some(o.id)
         } else {
-            if asked == ASK {
-                break;
+            if asked == ASK || slow == 3 {
+                continue;
             }
             asked += 1;
-            let j = sendwia::call(&st.http, sw, reqwest::Method::GET, &format!("/messages/{}", o.r#ref), None, None).await.map_err(|e| anyhow::anyhow!(e.text))?;
+            // SendWia kadang lambat. Yang tidak terjawab dicoba lagi di putaran berikutnya, tanpa menahan yang lain.
+            let Ok(j) = sendwia::call(&st.http, sw, reqwest::Method::GET, &format!("/messages/{}", o.r#ref), None, None).await else {
+                slow += 1;
+                continue;
+            };
             let body = plain(j["data"]["body"].as_str().unwrap_or_default());
             let free = group.iter().filter(|p| !used.contains(&p.id));
             // Isi template di SendWia masih berupa penanda, jadi tidak bisa dibandingkan.
