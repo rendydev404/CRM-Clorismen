@@ -127,6 +127,7 @@ pub struct CustomerProfile {
     pub wa_body: Option<String>,
     pub wa_error: Option<String>,
     pub wa_at: Option<DateTime<Utc>>,
+    pub chat_id: Option<i64>,
 }
 #[derive(Serialize, sqlx::FromRow, TS)]
 #[ts(export)]
@@ -158,7 +159,7 @@ pub struct CustomerDetail {
 
 async fn show(_: User, State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<CustomerDetail>> {
     let profile = sqlx::query_as("select c.id, c.name, c.phone, c.channel, c.city, c.address, c.note, c.opted_out, c.orders_count, c.total_spent, c.first_order_at, c.last_order_at,
-        w.status as wa_status, w.body as wa_body, w.error as wa_error, coalesce(w.sent_at, w.send_at) as wa_at from customers c left join wa_messages w on w.customer_id = c.id where c.id = $1").bind(id).fetch_one(&st.db);
+        w.status as wa_status, w.body as wa_body, w.error as wa_error, coalesce(w.sent_at, w.send_at) as wa_at, (select h.id from chats h where h.phone_key = c.phone_key) as chat_id from customers c left join wa_messages w on w.customer_id = c.id where c.id = $1").bind(id).fetch_one(&st.db);
     let orders = sqlx::query_as("select id, channel, order_no, cancelled, summary, total, ordered_at from orders where customer_id = $1 order by ordered_at desc, id desc limit 50").bind(id).fetch_all(&st.db);
     let total = sqlx::query_scalar("select count(*) from orders where customer_id = $1").bind(id).fetch_one(&st.db);
     let fav = sqlx::query_as("select i.name, sum(i.qty)::bigint as qty, count(distinct i.order_id) as orders from orders o join order_items i on i.order_id = o.id

@@ -1,5 +1,5 @@
 //! Beranda: keadaan sekarang (pesan pertama, siapa yang perlu disapa) dan perkembangan satu periode. Semua dihitung PostgreSQL.
-use crate::{auth::User, channel, customers::{COLS, CustomerRow, GREET}, error::ApiResult, period::{PeriodQuery, Range, today}, state::AppState, wa::{self, WaCounts}};
+use crate::{auth::User, channel, chat, customers::{COLS, CustomerRow, GREET}, error::ApiResult, period::{PeriodQuery, Range, today}, state::AppState, wa::{self, WaCounts}};
 use axum::{Json, Router, extract::{Query, State}, routing::get};
 use chrono::{DateTime, Datelike, Days, Months, NaiveDate, Utc};
 use serde::Serialize;
@@ -26,6 +26,8 @@ pub struct Now {
     pub wa_template: bool,
     pub wa_paused: String,
     pub last_import: Option<LastImport>,
+    /// Chat customer yang belum dijawab AI maupun admin.
+    pub chat_waiting: i64,
     pub greet: Vec<CustomerRow>,
 }
 
@@ -34,8 +36,8 @@ async fn now(_: User, State(st): State<AppState>) -> ApiResult<Json<Now>> {
     let customers = sqlx::query_scalar("select count(*) from customers").fetch_one(db);
     let last = sqlx::query_as("select channel, file_name, created_at, current_date - created_at::date as days from imports where status = 'applied' order by id desc limit 1").fetch_optional(db);
     let greet = sqlx::query_as(AssertSqlSafe(format!("select {COLS} from customers c left join wa_messages w on w.customer_id = c.id where {GREET} and not c.opted_out order by c.total_spent desc, c.id desc limit 6"))).fetch_all(db);
-    let (customers, wa, s, last_import, greet) = tokio::try_join!(customers, wa::counts(db), wa::settings(db), last, greet)?;
-    Ok(Json(Now { customers, wa, wa_enabled: s.enabled, wa_connected: st.cfg.wa.is_some(), wa_template: s.template_id > 0, wa_paused: s.paused_reason, last_import, greet }))
+    let (customers, wa, s, last_import, greet, chat_waiting) = tokio::try_join!(customers, wa::counts(db), wa::settings(db), last, greet, chat::waiting(db))?;
+    Ok(Json(Now { customers, wa, wa_enabled: s.enabled, wa_connected: st.cfg.wa.is_some(), wa_template: s.template_id > 0, wa_paused: s.paused_reason, last_import, chat_waiting, greet }))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow, TS)]

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
-import { FileUp, Home, LayoutTemplate, LogOut, Menu, MessageCircle, Moon, Search, Sun, UserCog, Users } from 'lucide-react'
+import { FileUp, Home, LayoutTemplate, LogOut, Menu, MessageCircle, MessagesSquare, Moon, Search, Sun, UserCog, Users } from 'lucide-react'
 import { type ReactNode, Suspense, useEffect, useState } from 'react'
 import { api } from '@/api/client'
 import { useMe } from '@/api/me'
@@ -15,6 +15,7 @@ const MENU = [
   { to: '/impor', label: 'Impor data customer', icon: FileUp },
   { to: '/customer', label: 'Customer', icon: Users },
   { to: '/whatsapp', label: 'Pesan pertama', icon: MessageCircle },
+  { to: '/chat', label: 'Chat', icon: MessagesSquare },
   { to: '/template', label: 'Template', icon: LayoutTemplate },
   { to: '/pengguna', label: 'Pengguna', icon: UserCog, admin: true },
 ]
@@ -62,7 +63,7 @@ export function Shell() {
   const me = useMe()
   const client = useQueryClient()
   const [dark, toggle] = useTheme()
-  const n = useQuery(nowQuery).data
+  const n = useQuery({ ...nowQuery, refetchInterval: 60_000 }).data
   const logout = useMutation({
     mutationFn: () => api.post('/auth/logout'),
     meta: { quiet: true },
@@ -72,7 +73,7 @@ export function Shell() {
       client.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' })
     },
   })
-  const failed = n?.wa.failed ?? 0
+  const badge: Record<string, [number, string] | undefined> = { '/whatsapp': [n?.wa.failed ?? 0, 'pesan gagal'], '/chat': [n?.chat_waiting ?? 0, 'chat perlu dibalas'] }
   const [menu, setMenu] = useState(false)
   const href = useRouterState({ select: (x) => x.location.href })
   // Pindah halaman atau Esc menutup menu di HP.
@@ -97,9 +98,9 @@ export function Shell() {
             <Link key={m.to} to={m.to} className="side-link" activeOptions={{ exact: m.to === '/', includeSearch: false }}>
               <m.icon size={19} strokeWidth={1.9} />
               {m.label}
-              {m.to === '/whatsapp' && failed > 0 && (
-                <span className="num ml-auto rounded-full bg-(--bad) px-1.5 text-[11.5px] font-bold text-(--card)" title={`${angka(failed)} pesan gagal`}>
-                  {angka(failed)}
+              {!!badge[m.to]?.[0] && (
+                <span className="num ml-auto rounded-full bg-(--bad) px-1.5 text-[11.5px] font-bold text-(--card)" title={`${angka(badge[m.to]![0])} ${badge[m.to]![1]}`}>
+                  {angka(badge[m.to]![0])}
                 </span>
               )}
             </Link>

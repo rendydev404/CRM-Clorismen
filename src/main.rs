@@ -1,4 +1,4 @@
-use crm::{MIGRATOR, app, auth, config, state::AppState, wa};
+use crm::{MIGRATOR, app, auth, chat, config, state::AppState, wa};
 use std::net::SocketAddr;
 
 fn main() -> anyhow::Result<()> {
@@ -23,6 +23,7 @@ async fn run() -> anyhow::Result<()> {
     }
 
     tokio::spawn(wa::worker(st.clone()));
+    tokio::spawn(chat::worker(st.clone()));
     let bind = st.cfg.bind.clone();
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!("CRM Clorismen siap di {}", st.cfg.public_url);

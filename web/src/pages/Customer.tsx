@@ -1,5 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
+import { MessagesSquare } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { ApiError, api } from '@/api/client'
@@ -23,6 +24,11 @@ export default function Customer() {
         Semua customer
       </Link>
       <PageTitle title={p.name} note={[p.phone, p.city].filter(Boolean).join(', ')}>
+        {p.chat_id && (
+          <Link to="/chat" search={{ id: p.chat_id }} className="btn btn-sm">
+            <MessagesSquare size={15} /> Buka chat
+          </Link>
+        )}
         {p.opted_out ? <Chip tone="bad">Jangan dihubungi</Chip> : <WaButton phone={p.phone} name={p.name} label="Chat di WhatsApp" />}
       </PageTitle>
       <div className="grid items-start gap-5 xl:grid-cols-[1.6fr_1fr]">

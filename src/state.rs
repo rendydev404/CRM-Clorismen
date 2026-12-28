@@ -3,6 +3,8 @@ use sqlx::{PgPool, postgres::{PgConnectOptions, PgPoolOptions}};
 use std::{collections::HashMap, str::FromStr, sync::{Arc, Mutex}, time::{Duration, Instant}};
 use tokio::sync::Semaphore;
 
+type LastSync = (Instant, Result<(), crate::chatgercep::Rejected>);
+
 #[derive(Clone)]
 pub struct AppState {
     pub db: PgPool,
@@ -12,6 +14,8 @@ pub struct AppState {
     /// Hitungan kata sandi (19 MB per hitungan) dan pembacaan berkas dibatasi jumlahnya sekaligus.
     pub hashing: Arc<Semaphore>,
     pub heavy: Arc<Semaphore>,
+    /// Kapan chat terakhir disamakan dengan ChatGerCep, dan hasilnya.
+    pub chat_sync: Arc<tokio::sync::Mutex<Option<LastSync>>>,
 }
 
 impl AppState {
@@ -25,7 +29,7 @@ impl AppState {
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let http = reqwest::Client::builder().timeout(Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build()?;
-        Ok(Self { db, cfg: Arc::new(cfg), http, login_tries: Arc::default(), hashing: Arc::new(Semaphore::new(4)), heavy: Arc::new(Semaphore::new(2)) })
+        Ok(Self { db, cfg: Arc::new(cfg), http, login_tries: Arc::default(), hashing: Arc::new(Semaphore::new(4)), heavy: Arc::new(Semaphore::new(2)), chat_sync: Arc::default() })
     }
 
     pub async fn for_test(p: PgPool, cfg: Config) -> Self {

@@ -7,6 +7,16 @@ pub struct Config {
     pub wa: Option<SendWia>,
     /// Rahasia webhook SendWia: memeriksa tanda tangan kabar status pesan.
     pub wa_webhook_secret: Option<String>,
+    pub chat: Option<ChatGercep>,
+}
+
+/// Mesin ChatGerCep Clorismen, yang AI-nya menjawab balasan di nomor resmi. Tanpa ini layar Chat kosong.
+#[derive(Clone)]
+pub struct ChatGercep {
+    pub base: String,
+    pub key: String,
+    /// Id nomor resmi di ChatGerCep.
+    pub number: String,
 }
 
 /// Nomor WhatsApp resmi (Meta) di SendWia, hanya untuk pesan pertama. Tanpa ini tidak ada pesan yang keluar.
@@ -53,6 +63,10 @@ impl Config {
             cookie_secure: opt("COOKIE_SECURE").as_deref() != Some("false"),
             wa,
             wa_webhook_secret: opt("SENDWIA_WEBHOOK_SECRET"),
+            chat: match (opt("CHATGERCEP_URL"), opt("CHATGERCEP_KEY"), opt("CHATGERCEP_NOMOR")) {
+                (Some(base), Some(key), Some(number)) => Some(ChatGercep { base: base.trim_end_matches('/').to_string(), key, number }),
+                _ => None,
+            },
         })
     }
 
@@ -64,6 +78,7 @@ impl Config {
             cookie_secure: false,
             wa: None,
             wa_webhook_secret: Some("rahasia-uji".into()),
+            chat: None,
         }
     }
 }

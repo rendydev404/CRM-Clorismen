@@ -23,6 +23,10 @@ Mengubah tampilan: biarkan server menyala, lalu `pnpm dev` di folder `web` dan b
 3. Di SendWia, tambahkan webhook `<PUBLIC_URL>/api/webhooks/sendwia` untuk nomor itu dengan event `message.status`, `message.failed`, dan `contact.opted_out`, lalu isi rahasianya di `SENDWIA_WEBHOOK_SECRET`. Tanpa webhook pesan tetap terkirim, tetapi status sampai, dibaca, dan balasan STOP tidak masuk. Webhook ChatGerCep yang sudah ada jangan dihapus.
 4. Di menu Pesan pertama: kirim tes ke nomor sendiri, baru nyalakan pengirimannya.
 
+## Layar Chat
+
+Percakapan nomor resmi disalin dari mesin ChatGerCep Clorismen, dan balasan admin dikirim lewat mesin itu supaya AI-nya berhenti dulu di chat tersebut. Isi `CHATGERCEP_*` di `.env`. Untuk mencobanya dengan percakapan fiktif: `node tools/chat-tiruan.mjs`.
+
 ## Server produksi
 
 https://crm.clorismen.co.id berjalan dari `deploy/compose.yml` di `/opt/crm-clorismen`. Tiap push ke `main` membangun image `ghcr.io/rendydev404/crm-clorismen`; memasangnya di server:
@@ -46,6 +50,7 @@ $env:DATABASE_URL = "postgres://postgres@127.0.0.1:55442/crm_clorismen"; cargo t
 | `src/imports` | Membaca berkas, mengenali kolom, menyimpan, membatalkan |
 | `src/wa.rs` | Antrean dan pengiriman pesan pertama, webhook status |
 | `src/templates.rs`, `src/sendwia.rs` | Template dan sambungan ke SendWia |
+| `src/chat.rs`, `src/chatgercep.rs` | Layar Chat dan sambungan ke ChatGerCep |
 | `src/customers.rs`, `src/home.rs` | Pelanggan dan Beranda |
 | `migrations` | Skema database, dipasang server saat menyala |
 | `web/src` | Tampilan React |

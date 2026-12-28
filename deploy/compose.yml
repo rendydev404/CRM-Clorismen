@@ -15,6 +15,9 @@ services:
       SENDWIA_ACCOUNT: ${SENDWIA_ACCOUNT:-}
       SENDWIA_KIRIM: ${SENDWIA_KIRIM:-false}
       SENDWIA_WEBHOOK_SECRET: ${SENDWIA_WEBHOOK_SECRET:-}
+      CHATGERCEP_URL: ${CHATGERCEP_URL:-}
+      CHATGERCEP_KEY: ${CHATGERCEP_KEY:-}
+      CHATGERCEP_NOMOR: ${CHATGERCEP_NOMOR:-}
     networks: [dalam, coolify]
     mem_limit: 512m
     logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }

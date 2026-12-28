@@ -1,6 +1,6 @@
 //! Uji lewat HTTP terhadap PostgreSQL sungguhan. SendWia diganti server tiruan, jadi tidak ada pesan yang benar-benar keluar.
-use axum::{Json, Router, body::Body, extract::{Path, State}, http::{Request, StatusCode, header}, response::IntoResponse, routing::{get, post}};
-use crm::{app, auth, config::{Config, SendWia}, state::AppState, wa};
+use axum::{Json, Router, body::Body, extract::{Path, Query, State}, http::{Request, StatusCode, header}, response::IntoResponse, routing::{get, post}};
+use crm::{app, auth, config::{ChatGercep, Config, SendWia}, state::AppState, wa};
 use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -177,7 +177,7 @@ async fn with_meta(pool: PgPool) -> (Uji, Seen) {
 #[sqlx::test]
 async fn login_sesi_dan_hak_akses(pool: PgPool) {
     let u = Uji::new(pool, Config::for_test()).await;
-    for path in ["/home/now", "/home/growth", "/customers", "/customers/1", "/imports", "/wa", "/users"] {
+    for path in ["/home/now", "/home/growth", "/customers", "/customers/1", "/imports", "/wa", "/users", "/chats", "/chats/1"] {
         assert_eq!(send(&u.app, "GET", path, "", None).await.0, StatusCode::UNAUTHORIZED, "{path}");
     }
     let cs = u.login("cs@uji.test").await;
@@ -500,4 +500,125 @@ async fn beranda_dan_kelompok_pelanggan(pool: PgPool) {
     let sum: i64 = g["trend"].as_array().unwrap().iter().map(|p| p["values"][0].as_i64().unwrap()).sum();
     assert_eq!((g["unit"].as_str(), sum, g["products"][0]["name"].as_str()), (Some("month"), 220_000, Some("Sabun")));
     assert_eq!(send(&u.app, "GET", "/home/growth?period=custom", &u.cookie, None).await.0, StatusCode::BAD_REQUEST);
+}
+
+type Chats = Arc<Mutex<Vec<Value>>>;
+/// ChatGerCep tiruan: dua percakapan per halaman, supaya kursornya ikut teruji.
+async fn chatgercep() -> (ChatGercep, Chats) {
+    type Q = Query<std::collections::HashMap<String, String>>;
+    fn row(c: &Value) -> Value {
+        let m = c["m"].as_array().unwrap();
+        let n = |p: &str| m.iter().filter(|x| x["peran"] == p).count();
+        let last = m.last().unwrap();
+        json!({"id": c["id"], "telepon": c["telepon"], "nama": c["nama"], "cuplikan": last["teks"], "pengirim_akhir": last["peran"], "jumlah": {"masuk": n("pelanggan"), "ai": n("ai"), "manusia": n("manusia")}, "terakhir_pada": last["waktu"], "bot": c["bot"], "jeda_sampai": c["jeda"]})
+    }
+    let find = |db: &Vec<Value>, id: &str| db.iter().position(|c| c["id"] == id).unwrap();
+    let list = |State(db): State<Chats>, Query(q): Q| async move {
+        let mut rows: Vec<Value> = db.lock().unwrap().iter().map(row).collect();
+        rows.sort_by_key(|r| -r["terakhir_pada"].as_i64().unwrap());
+        let from: usize = q.get("setelah").map_or(0, |s| s.parse().unwrap());
+        let next = (rows.len() > from + 2).then(|| (from + 2).to_string());
+        Json(json!({"data": rows.into_iter().skip(from).take(2).collect::<Vec<_>>(), "berikutnya": next}))
+    };
+    let messages = move |State(db): State<Chats>, Path(id): Path<String>, Query(q): Q| async move {
+        let db = db.lock().unwrap();
+        let before: i64 = q.get("sebelum").map_or(i64::MAX, |s| s.parse().unwrap());
+        let m: Vec<Value> = db[find(&db, &id)]["m"].as_array().unwrap().iter().filter(|m| m["id"].as_str().unwrap().parse::<i64>().unwrap() < before).cloned().collect();
+        let skip = m.len().saturating_sub(100);
+        Json(json!({"data": m[skip..], "ada_sebelumnya": skip > 0}))
+    };
+    let reply = move |State(db): State<Chats>, Path(id): Path<String>, Json(b): Json<Value>| async move {
+        let mut db = db.lock().unwrap();
+        let i = find(&db, &id);
+        db[i]["bot"] = json!("dijeda");
+        db[i]["jeda"] = json!(chrono::Utc::now().timestamp() + 1800);
+        let text = b["teks"].clone();
+        let failed = text == "tolak";
+        db[i]["m"].as_array_mut().unwrap().push(json!({"id": if failed { "9002" } else { "9001" }, "peran": "manusia", "teks": text, "waktu": chrono::Utc::now().timestamp()}));
+        (StatusCode::ACCEPTED, Json(json!({"id": if failed { "2" } else { "1" }, "status": "antre"})))
+    };
+    let state = |Path(id): Path<String>| async move { Json(if id == "2" { json!({"status": "gagal", "alasan": "Nomor tidak aktif."}) } else { json!({"status": "terkirim"}) }) };
+    let ai = move |State(db): State<Chats>, Path(id): Path<String>, Json(b): Json<Value>| async move {
+        let mut db = db.lock().unwrap();
+        let i = find(&db, &id);
+        let pause = b["bot"] == "jeda";
+        db[i]["bot"] = json!(if pause { "dijeda" } else { "aktif" });
+        db[i]["jeda"] = json!(if pause { chrono::Utc::now().timestamp() + b["menit"].as_i64().unwrap() * 60 } else { 0 });
+        Json(row(&db[i]))
+    };
+    let db = Chats::default();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let r = Router::new().route("/api/v1/nomor/3/percakapan", get(list)).route("/api/v1/nomor/3/percakapan/{id}/pesan", get(messages)).route("/api/v1/nomor/3/percakapan/{id}/balas", post(reply))
+        .route("/api/v1/nomor/3/percakapan/{id}", axum::routing::patch(ai)).route("/api/v1/pesan/{id}", get(state)).with_state(db.clone());
+    tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
+    (ChatGercep { base, key: "key-uji".into(), number: "3".into() }, db)
+}
+
+#[sqlx::test]
+async fn chat_disalin_dibalas_dan_ai_dijeda(pool: PgPool) {
+    let (chat, db) = chatgercep().await;
+    let u = Uji::new(pool, Config { chat: Some(chat), ..Config::for_test() }).await;
+    u.import("shopee.csv", SHOPEE, false).await;
+    let now = chrono::Utc::now().timestamp();
+    let msg = |id: i64, role: &str, text: &str, at: i64| json!({"id": id.to_string(), "peran": role, "teks": text, "waktu": at});
+    let long: Vec<Value> = (1..=230).map(|i| msg(i, if i % 2 == 1 { "pelanggan" } else { "ai" }, &format!("pesan {i}"), now - 5000 + i)).collect();
+    *db.lock().unwrap() = vec![
+        json!({"id": "11", "telepon": "6281234567890", "nama": "budi wa", "bot": "aktif", "jeda": 0, "m": long}),
+        json!({"id": "12", "telepon": "6285700001111", "nama": "Dewi", "bot": "aktif", "jeda": 0, "m": [msg(301, "pelanggan", "halo?", now - 600)]}),
+        json!({"id": "13", "telepon": "6285700002222", "nama": null, "bot": "aktif", "jeda": 0, "m": [msg(302, "pelanggan", "lama", now - 90_000), msg(303, "ai", "ya", now - 89_990)]}),
+        json!({"id": "14", "telepon": null, "nama": "tanpa nomor", "bot": "aktif", "jeda": 0, "m": [msg(304, "pelanggan", "x", now - 99_000)]}),
+    ];
+    // Pesan pertama dari CRM ikut tampil di urutan waktunya.
+    sqlx::query("insert into wa_messages (customer_id, status, body, sent_at) select id, 'sent', 'Halo Budi', now() - interval '3 hours' from customers where phone_key = '81234567890'").execute(&u.st.db).await.unwrap();
+    let p = u.get("/chats").await;
+    assert_eq!(p["rows"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Dewi", "Budi S", "6285700002222"]);
+    assert_eq!((p["waiting"].as_i64(), p["connected"].as_bool(), p["problem"].is_null(), p["rows"][0]["waiting"].as_bool()), (Some(1), Some(true), true, Some(true)));
+    assert_eq!(u.count("select count(*) from chat_messages").await, 233, "semua halaman pesan terambil");
+    assert_eq!(u.get("/home/now").await["chat_waiting"], 1);
+    for (q, n) in [("waiting=true", 1), ("q=budi", 1), ("q=0857-0000", 2), ("q=%25", 0)] {
+        assert_eq!(u.get(&format!("/chats?{q}")).await["rows"].as_array().unwrap().len(), n, "{q}");
+    }
+    let id = |name: &str| p["rows"].as_array().unwrap().iter().find(|r| r["name"] == name).unwrap()["id"].as_i64().unwrap();
+    let (budi, old) = (id("Budi S"), id("6285700002222"));
+    let t = u.get(&format!("/chats/{budi}")).await;
+    assert_eq!((t["messages"].as_array().unwrap().len(), t["messages"][49]["text"].as_str(), t["more"].as_bool(), t["customer"]["orders_count"].as_i64()), (50, Some("pesan 230"), Some(true), Some(2)));
+    let t = u.get(&format!("/chats/{budi}?limit=1000")).await;
+    assert_eq!((t["messages"].as_array().unwrap().len(), t["messages"][0]["by"].as_str(), t["messages"][1]["text"].as_str()), (231, Some("crm"), Some("pesan 1")));
+    let customer = t["customer"]["id"].as_i64().unwrap();
+    assert_eq!(u.get(&format!("/customers/{customer}")).await["profile"]["chat_id"], budi);
+
+    // CS juga boleh membalas. AI dijeda, dan pesan baru saja yang ditambahkan.
+    let cs = u.login("cs@uji.test").await;
+    let (s, v, _) = send(&u.app, "POST", &format!("/chats/{budi}/reply"), &cs, Some(json!({"text": "  Saya bantu ya  "}))).await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
+    let t = u.get(&format!("/chats/{budi}")).await;
+    assert_eq!((t["messages"][49]["by"].as_str(), t["messages"][49]["text"].as_str(), t["chat"]["ai"].as_str()), (Some("admin"), Some("Saya bantu ya"), Some("paused")));
+    let (s, v) = u.call("POST", &format!("/chats/{budi}/reply"), json!({"text": "tolak"})).await;
+    assert_eq!((s, v["message"].as_str()), (StatusCode::BAD_REQUEST, Some("Balasan tidak terkirim. Nomor tidak aktif.")));
+    assert_eq!(u.count("select count(*) from chat_messages where error = 'Nomor tidak aktif.'").await, 1);
+    assert_eq!(u.call("POST", &format!("/chats/{budi}/reply"), json!({"text": "  "})).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    // Lewat 24 jam: tidak dicoba, supaya tidak ada pesan yang hilang diam-diam.
+    assert!(u.get(&format!("/chats/{old}")).await["reply_until"].is_null());
+    assert_eq!(u.call("POST", &format!("/chats/{old}/reply"), json!({"text": "halo"})).await.0, StatusCode::CONFLICT);
+    for (on, ai) in [(true, "on"), (false, "paused")] {
+        assert_eq!(u.call("PUT", &format!("/chats/{budi}/ai"), json!({"on": on})).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(u.get(&format!("/chats/{budi}")).await["chat"]["ai"], ai);
+    }
+    assert_eq!(u.call("PUT", "/chats/999/ai", json!({"on": true})).await.0, StatusCode::NOT_FOUND);
+
+    // ChatGerCep membuang percakapan lama lalu membuat yang baru dengan id lain: riwayatnya tetap satu.
+    db.lock().unwrap()[1] = json!({"id": "77", "telepon": "6285700001111", "nama": "Dewi", "bot": "aktif", "jeda": 0, "m": [msg(9500, "pelanggan", "masih ada?", now)]});
+    crm::chat::sync(&u.st, true).await.unwrap();
+    assert_eq!(u.count("select count(*) from chat_messages m join chats c on c.id = m.chat_id where c.name = 'Dewi' and c.remote_id = 77").await, 2);
+}
+
+#[sqlx::test]
+async fn chat_tanpa_chatgercep_tetap_terbaca(pool: PgPool) {
+    let u = Uji::new(pool.clone(), Config::for_test()).await;
+    let p = u.get("/chats").await;
+    assert_eq!((p["connected"].as_bool(), p["rows"].as_array().unwrap().len()), (Some(false), 0));
+    let gone = ChatGercep { base: "http://127.0.0.1:1".into(), key: "x".into(), number: "3".into() };
+    let u = Uji::login_only(pool, Config { chat: Some(gone), ..Config::for_test() }).await;
+    assert_eq!(u.get("/chats").await["problem"], "ChatGerCep tidak menjawab. Coba lagi sebentar.");
 }

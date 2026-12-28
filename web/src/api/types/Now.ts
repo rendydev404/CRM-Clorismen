@@ -7,4 +7,8 @@ export type Now = { customers: number, wa: WaCounts,
 /**
  * Pengiriman menyala, token terpasang, dan template terisi.
  */
-wa_enabled: boolean, wa_connected: boolean, wa_template: boolean, wa_paused: string, last_import: LastImport | null, greet: Array<CustomerRow>, };
+wa_enabled: boolean, wa_connected: boolean, wa_template: boolean, wa_paused: string, last_import: LastImport | null, 
+/**
+ * Chat customer yang belum dijawab AI maupun admin.
+ */
+chat_waiting: number, greet: Array<CustomerRow>, };

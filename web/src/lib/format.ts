@@ -23,6 +23,8 @@ export const tgl = (v: string | null | undefined) => {
   const [y, m, d] = isoDate(v).split('-').map(Number)
   return `${d} ${BULAN[m! - 1]} ${y}`
 }
+/** 14.05 */
+export const jam = (v: string) => parts(v).time
 /** 28 Des 2026, 14.05 */
 export const tglJam = (v: string | null | undefined) => (v ? `${tgl(v)}, ${parts(v).time}` : '-')
 /** 28 Des, atau Des 26 untuk titik bulanan. */
