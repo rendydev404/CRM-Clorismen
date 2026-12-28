@@ -2,6 +2,7 @@ name: Uji dan bangun image
 on:
   push:
     branches: [main]
+    paths-ignore: ["deploy/**", "**.md"]
   workflow_dispatch:
 concurrency:
   group: image

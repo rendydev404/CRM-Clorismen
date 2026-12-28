@@ -23,6 +23,16 @@ Mengubah tampilan: biarkan server menyala, lalu `pnpm dev` di folder `web` dan b
 3. Di SendWia, tambahkan webhook `<PUBLIC_URL>/api/webhooks/sendwia` untuk nomor itu dengan event `message.status`, `message.failed`, dan `contact.opted_out`, lalu isi rahasianya di `SENDWIA_WEBHOOK_SECRET`. Tanpa webhook pesan tetap terkirim, tetapi status sampai, dibaca, dan balasan STOP tidak masuk. Webhook ChatGerCep yang sudah ada jangan dihapus.
 4. Di menu Pesan pertama: kirim tes ke nomor sendiri, baru nyalakan pengirimannya.
 
+## Server produksi
+
+https://crm.clorismen.co.id berjalan dari `deploy/compose.yml` di `/opt/crm-clorismen`. Tiap push ke `main` membangun image `ghcr.io/rendydev404/crm-clorismen`; memasangnya di server:
+
+```sh
+cd /opt/crm-clorismen && docker compose pull crm-clorismen && docker compose up -d
+```
+
+Admin pertama: `docker compose exec crm-clorismen crm buat-admin <email> "<nama>"` (kata sandi acak ditampilkan sekali).
+
 ## Pemeriksaan
 
 ```powershell
