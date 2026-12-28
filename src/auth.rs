@@ -23,6 +23,8 @@ pub struct Me {
     pub email: String,
     /// "admin" atau "cs"
     pub role: String,
+    /// Tur panduan sudah dilihat atau dilewati.
+    pub toured: bool,
 }
 
 /// Pengguna yang sedang masuk. Dipakai sebagai argumen handler: tanpa sesi yang sah permintaan ditolak 401.
@@ -40,7 +42,7 @@ fn token(headers: &HeaderMap) -> Option<Vec<u8>> {
 
 async fn session(headers: &HeaderMap, st: &AppState) -> ApiResult<Option<Me>> {
     let Some(hash) = token(headers) else { return Ok(None) };
-    Ok(sqlx::query_as("select u.id, u.name, u.email, u.role from sessions s join users u on u.id = s.user_id where s.token_hash = $1 and s.expires_at > now() and u.active")
+    Ok(sqlx::query_as("select u.id, u.name, u.email, u.role, u.toured from sessions s join users u on u.id = s.user_id where s.token_hash = $1 and s.expires_at > now() and u.active")
         .bind(hash).fetch_optional(&st.db).await?)
 }
 
@@ -132,11 +134,11 @@ async fn login(State(st): State<AppState>, addr: Option<axum::Extension<ConnectI
         }
     }
     let _turn = tokio::time::timeout(Duration::from_secs(5), st.hashing.acquire()).await.map_err(|_| AppError::TooMany)?.map_err(anyhow::Error::from)?;
-    let row: Option<(i64, String, String, String, String)> = sqlx::query_as("select id, name, email, role, password_hash from users where lower(email) = $1 and active").bind(&email).fetch_optional(&st.db).await?;
+    let row: Option<(i64, String, String, String, String, bool)> = sqlx::query_as("select id, name, email, role, password_hash, toured from users where lower(email) = $1 and active").bind(&email).fetch_optional(&st.db).await?;
     if !verify(input.password, row.as_ref().map(|r| r.4.clone())).await? {
         return Err(wrong());
     }
-    let (id, name, email, role, _) = row.ok_or(AppError::Unauthorized)?;
+    let (id, name, email, role, _, toured) = row.ok_or(AppError::Unauthorized)?;
     {
         let mut tries = st.login_tries.lock().unwrap_or_else(|e| e.into_inner());
         tries.remove(&who);
@@ -148,7 +150,7 @@ async fn login(State(st): State<AppState>, addr: Option<axum::Extension<ConnectI
     sqlx::query("delete from sessions where expires_at < now()").execute(&st.db).await?;
     sqlx::query("insert into sessions (token_hash, user_id, expires_at) values ($1, $2, now() + make_interval(days => $3))")
         .bind(Sha256::digest(raw).to_vec()).bind(id).bind(SESSION_DAYS).execute(&st.db).await?;
-    let mut res = Json(Me { id, name, email, role }).into_response();
+    let mut res = Json(Me { id, name, email, role, toured }).into_response();
     res.headers_mut().insert(header::SET_COOKIE, cookie(&st, &hex::encode(raw), i64::from(SESSION_DAYS) * 86400));
     Ok(res)
 }
@@ -165,6 +167,11 @@ async fn logout(State(st): State<AppState>, headers: HeaderMap) -> ApiResult<Res
 /// null bila belum masuk (bukan 401), supaya layar masuk tidak dianggap kesalahan.
 async fn me(user: Option<User>) -> Json<Option<Me>> {
     Json(user.map(|u| u.0))
+}
+
+async fn toured(User(me): User, State(st): State<AppState>) -> ApiResult<axum::http::StatusCode> {
+    sqlx::query("update users set toured = true where id = $1").bind(me.id).execute(&st.db).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize, TS)]
@@ -275,7 +282,7 @@ async fn update_user(Admin(me): Admin, State(st): State<AppState>, headers: Head
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/auth/me", get(me))
+        .route("/auth/me", get(me)).route("/auth/toured", post(toured))
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
         .route("/auth/password", post(change_password))

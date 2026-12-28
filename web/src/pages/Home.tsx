@@ -37,7 +37,7 @@ function Start({ n }: { n: Now }) {
     ['ChatGerCep melanjutkan', 'Saat customer membalas, percakapannya ditangani ChatGerCep.', false],
   ] as const
   return (
-    <div className="card mx-auto mt-4 max-w-2xl p-6 sm:p-9">
+    <div className="card mx-auto mt-4 max-w-2xl p-6 sm:p-9" data-tour="home-start">
       <h1 className="text-[23px]">Mulai dari data customer</h1>
       <ol className="mt-6 grid gap-5">
         {steps.map(([title, text, done], i) => (
@@ -85,7 +85,7 @@ function First({ n }: { n: Now }) {
     [MessageCircleX, 'Gagal', w.failed, w.failed > 0 ? 'Lihat alasannya' : 'Tidak ada yang gagal', { to: '/whatsapp', search: { status: 'failed' } }],
   ] as const
   return (
-    <section className="card overflow-hidden">
+    <section className="card overflow-hidden" data-tour="home">
       <header className="bar flex min-h-12 items-center justify-between gap-4 px-4 sm:px-5">
         <h2 className="truncate text-[16px] sm:text-[17px]">Pesan WhatsApp pertama</h2>
         <Link to="/whatsapp" className="flex shrink-0 items-center gap-1 text-[13.5px] font-semibold hover:underline">

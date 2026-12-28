@@ -32,7 +32,7 @@ export default function Chat() {
   const d = q.data
   return (
     <div className="card grid h-[calc(100dvh-68px-2rem)] min-h-96 overflow-hidden sm:h-[calc(100dvh-68px-3rem)] lg:grid-cols-[21rem_1fr]">
-      <section aria-label="Daftar chat" className={cx('flex min-h-0 min-w-0 flex-col lg:border-r', !!s.id && 'max-lg:hidden')}>
+      <section aria-label="Daftar chat" data-tour="chat-list" className={cx('flex min-h-0 min-w-0 flex-col lg:border-r', !!s.id && 'max-lg:hidden')}>
         <div className="grid gap-3 p-4 pb-3">
           <h1 className="text-[19px]">Chat</h1>
           <div className="flex">
@@ -99,7 +99,7 @@ export default function Chat() {
       {s.id ? (
         <Thread key={s.id} id={s.id} />
       ) : (
-        <div className="grid place-items-center p-6 text-center text-muted max-lg:hidden">
+        <div data-tour="chat-room" className="grid place-items-center p-6 text-center text-muted max-lg:hidden">
           <p>Pilih satu chat untuk membaca percakapannya.</p>
         </div>
       )}
@@ -134,7 +134,7 @@ function Thread({ id }: { id: number }) {
     )
   const c = d.customer
   return (
-    <section aria-label={`Chat dengan ${d.chat.name}`} className="flex min-h-0 min-w-0 flex-col">
+    <section aria-label={`Chat dengan ${d.chat.name}`} data-tour="chat-thread" className="flex min-h-0 min-w-0 flex-col">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-5">
         {back}
         <div className="min-w-0 flex-1">

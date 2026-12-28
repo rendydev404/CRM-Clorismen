@@ -4,4 +4,8 @@ export type Me = { id: number, name: string, email: string,
 /**
  * "admin" atau "cs"
  */
-role: string, };
+role: string, 
+/**
+ * Tur panduan sudah dilihat atau dilewati.
+ */
+toured: boolean, };

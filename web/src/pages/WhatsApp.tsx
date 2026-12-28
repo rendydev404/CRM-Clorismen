@@ -39,7 +39,7 @@ export default function WhatsApp() {
         <State d={d} />
         <Card>
           <div className="flex flex-col gap-3 p-3 xl:flex-row xl:items-center xl:justify-between">
-            <nav aria-label="Status pesan" className="flex gap-1 overflow-x-auto [scrollbar-width:none]">
+            <nav aria-label="Status pesan" data-tour="wa-list" className="flex gap-1 overflow-x-auto [scrollbar-width:none]">
               {TABS.map(([k, label, c]) => (
                 <Link key={label} to="/whatsapp" search={{ ...s, status: k, page: undefined }} className="tab" data-on={s.status === k} aria-current={s.status === k ? 'page' : undefined}>
                   {label} <span>{angka(d.counts[c])}</span>
@@ -105,7 +105,7 @@ function State({ d }: { d: WaPage }) {
   const sender = useQuery({ queryKey: ['wa-sender'], queryFn: ({ signal }) => api.get<WaSender | null>('/wa/sender', undefined, signal), enabled: d.connected, staleTime: 60_000, retry: false }).data
   const todo = !d.connected ? 'API key SendWia belum dipasang di server.' : !d.template ? 'Pilih template pesannya dulu.' : null
   return (
-    <section className="card grid lg:grid-cols-[1fr_1.15fr]">
+    <section className="card grid lg:grid-cols-[1fr_1.15fr]" data-tour="wa">
       <div className="flex flex-col items-start gap-3 p-4 sm:p-5">
         <h2 className="flex items-center gap-2.5 text-[17px]">
           <i className={cx('size-2.5 rounded-full', s.enabled ? 'bg-(--ok)' : 'bg-muted/50')} />

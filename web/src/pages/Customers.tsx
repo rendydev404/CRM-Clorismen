@@ -27,7 +27,7 @@ export default function Customers() {
       <PageTitle title="Customer" note={tab[3]} />
       <Card>
         <div className="flex flex-col gap-3 p-3 xl:flex-row xl:items-center xl:justify-between">
-          <nav aria-label="Kelompok customer" className="flex gap-1 overflow-x-auto [scrollbar-width:none]">
+          <nav aria-label="Kelompok customer" data-tour="customers" className="flex gap-1 overflow-x-auto [scrollbar-width:none]">
             {TABS.map(([k, label, count]) => (
               <Link key={label} to="/customer" search={{ ...s, segment: k, page: undefined }} className="tab" data-on={s.segment === k} aria-current={s.segment === k ? 'page' : undefined}>
                 {label} <span>{d && angka(d.counts[count])}</span>

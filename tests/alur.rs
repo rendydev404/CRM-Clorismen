@@ -180,6 +180,12 @@ async fn login_sesi_dan_hak_akses(pool: PgPool) {
     for path in ["/home/now", "/home/growth", "/customers", "/customers/1", "/imports", "/wa", "/users", "/chats", "/chats/1"] {
         assert_eq!(send(&u.app, "GET", path, "", None).await.0, StatusCode::UNAUTHORIZED, "{path}");
     }
+    // Tur panduan ditawarkan sampai dilihat, per akun.
+    assert_eq!(u.get("/auth/me").await["toured"], false);
+    assert_eq!(u.call("POST", "/auth/toured", json!({})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(u.get("/auth/me").await["toured"], true);
+    let other = u.login("cs@uji.test").await;
+    assert_eq!(send(&u.app, "GET", "/auth/me", &other, None).await.1["toured"], false);
     let cs = u.login("cs@uji.test").await;
     for (m, path, body) in [("GET", "/users", None), ("POST", "/users", Some(json!({"name": "x", "email": "x@x.id", "role": "admin", "active": true, "password": "12345678"}))), ("POST", "/imports/1/revert", None), ("POST", "/wa/test", Some(json!({"phone": "0812"}))), ("PUT", "/wa/enabled", Some(json!({"enabled": false}))), ("PUT", "/wa/limits", Some(json!({"daily_limit": 1, "start_hour": 1, "end_hour": 2})))] {
         assert_eq!(send(&u.app, m, path, &cs, body).await.0, StatusCode::FORBIDDEN, "{m} {path}");

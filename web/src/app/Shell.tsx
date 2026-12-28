@@ -1,12 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
-import { FileUp, Home, LayoutTemplate, LogOut, Menu, MessageCircle, MessagesSquare, Moon, Search, Sun, UserCog, Users } from 'lucide-react'
-import { type ReactNode, Suspense, useEffect, useState } from 'react'
+import { CircleQuestionMark, FileUp, Home, LayoutTemplate, LogOut, Menu, MessageCircle, MessagesSquare, Moon, Search, Sun, UserCog, Users } from 'lucide-react'
+import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react'
 import { api } from '@/api/client'
 import { useMe } from '@/api/me'
 import type { Now } from '@/api/types/Now'
 import { angka } from '@/lib/format'
 import { cx, Skeleton } from '@/ui'
+import type { TourMode } from './Tour'
+
+const Tour = lazy(() => import('./Tour'))
 
 export const nowQuery = { queryKey: ['home', 'now'], queryFn: ({ signal }: { signal: AbortSignal }) => api.get<Now>('/home/now', undefined, signal) }
 
@@ -75,6 +78,7 @@ export function Shell() {
   })
   const badge: Record<string, [number, string] | undefined> = { '/whatsapp': [n?.wa.failed ?? 0, 'pesan gagal'], '/chat': [n?.chat_waiting ?? 0, 'chat perlu dibalas'] }
   const [menu, setMenu] = useState(false)
+  const [tour, setTour] = useState<TourMode>(me.toured ? undefined : 'hello')
   const href = useRouterState({ select: (x) => x.location.href })
   // Pindah halaman atau Esc menutup menu di HP.
   useEffect(() => setMenu(false), [href])
@@ -93,7 +97,7 @@ export function Shell() {
           <img src="/logo-putih.png" alt="" className="hidden h-9 w-auto dark:block" />
           <span className="rounded bg-soft px-1.5 py-0.5 text-[11.5px] font-bold text-brand-ink">CRM</span>
         </Link>
-        <nav aria-label="Menu utama" className="grid flex-1 content-start gap-1 overflow-y-auto px-3 py-2">
+        <nav aria-label="Menu utama" data-tour="menu" className="grid flex-1 content-start gap-1 overflow-y-auto px-3 py-2">
           {MENU.filter((m) => !m.admin || me.role === 'admin').map((m) => (
             <Link key={m.to} to={m.to} className="side-link" activeOptions={{ exact: m.to === '/', includeSearch: false }}>
               <m.icon size={19} strokeWidth={1.9} />
@@ -130,13 +134,16 @@ export function Shell() {
 
       <div className="lg:pl-62">
         <header className="sticky top-0 z-30 flex h-[68px] items-center gap-2 border-b bg-card px-3 sm:gap-3 sm:px-6">
-          <button type="button" onClick={() => setMenu(true)} aria-label="Buka menu" className="grid size-10 shrink-0 place-items-center rounded-lg text-ink hover:bg-soft lg:hidden">
+          <button type="button" onClick={() => setMenu(true)} aria-label="Buka menu" data-tour="menu-button" className="grid size-10 shrink-0 place-items-center rounded-lg text-ink hover:bg-soft lg:hidden">
             <Menu size={22} />
           </button>
-          <div className="flex min-w-0 max-w-2xl flex-1">
+          <div className="flex min-w-0 max-w-2xl flex-1" data-tour="find">
             <Find />
           </div>
-          <button type="button" onClick={toggle} aria-label={dark ? 'Pakai tampilan terang' : 'Pakai tampilan gelap'} className="grid size-10 shrink-0 place-items-center rounded-lg text-muted hover:bg-soft hover:text-ink sm:ml-auto">
+          <button type="button" onClick={() => setTour('help')} aria-label="Panduan" title="Panduan" data-tour="help" className="grid size-10 shrink-0 place-items-center rounded-lg text-muted hover:bg-soft hover:text-ink sm:ml-auto">
+            <CircleQuestionMark size={20} />
+          </button>
+          <button type="button" onClick={toggle} aria-label={dark ? 'Pakai tampilan terang' : 'Pakai tampilan gelap'} className="-ml-1 grid size-10 shrink-0 place-items-center rounded-lg text-muted hover:bg-soft hover:text-ink sm:-ml-2">
             {dark ? <Sun size={20} /> : <Moon size={20} />}
           </button>
           <Link to="/impor" className="btn btn-main h-11 px-5 max-md:hidden">
@@ -149,6 +156,11 @@ export function Shell() {
           </Suspense>
         </main>
       </div>
+      {tour && (
+        <Suspense>
+          <Tour mode={tour} setMode={setTour} />
+        </Suspense>
+      )}
     </div>
   )
 }

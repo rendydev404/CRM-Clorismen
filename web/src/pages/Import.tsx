@@ -28,6 +28,7 @@ export default function Import() {
       <PageTitle title="Impor data customer" note="Nama, nomor HP, dan riwayat belanja customer diambil dari berkas pesanan Shopee, TikTok Shop, Lazada, website, atau sheet WhatsApp Retail dan Seller." />
       <div className="grid gap-5">
         <div
+          data-tour="import"
           onDragOver={(e) => (e.preventDefault(), setOver(true))}
           onDragLeave={() => setOver(false)}
           onDrop={(e) => (e.preventDefault(), setOver(false), pick(e.dataTransfer.files[0]))}
@@ -46,7 +47,9 @@ export default function Import() {
             </p>
           )}
         </div>
-        <History />
+        <div data-tour="import-history">
+          <History />
+        </div>
       </div>
     </>
   )

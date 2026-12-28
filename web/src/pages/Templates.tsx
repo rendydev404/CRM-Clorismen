@@ -45,17 +45,19 @@ export default function Templates() {
           <Skeleton rows={4} />
         </Card>
       ) : q.data.length === 0 ? (
-        <Card>
-          <Empty title="Belum ada template">{admin && 'Tekan Ambil dari SendWia, atau tambahkan yang baru.'}</Empty>
-        </Card>
+        <div data-tour="template-empty">
+          <Card>
+            <Empty title="Belum ada template">{admin && 'Tekan Ambil dari SendWia, atau tambahkan yang baru.'}</Empty>
+          </Card>
+        </div>
       ) : (
         <ul className="grid items-stretch gap-5 md:grid-cols-2 2xl:grid-cols-3">
-          {q.data.map((t) => {
+          {q.data.map((t, i) => {
             const [label, tone] = STATUS[t.status] ?? [t.status, 'info']
             const open = t.params.filter((p) => !FIELDS[p]).length
             const ready = t.status === 'APPROVED' && t.sendable && open === 0
             return (
-              <li key={t.id} className={cx('card flex flex-col', used === t.id && 'outline-2 outline-brand')}>
+              <li key={t.id} data-tour={i === 0 ? 'template' : undefined} className={cx('card flex flex-col', used === t.id && 'outline-2 outline-brand')}>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 p-4 pb-3 sm:px-5">
                   <h2 className="w-full text-[15px] [overflow-wrap:anywhere]">{t.name}</h2>
                   <Chip tone={tone}>{label}</Chip>

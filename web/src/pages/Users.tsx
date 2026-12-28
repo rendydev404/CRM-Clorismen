@@ -13,7 +13,7 @@ export default function Users() {
   return (
     <>
       <PageTitle title="Pengguna" note="Admin mengatur template dan akun. CS mengimpor data dan melihat customer.">
-        <Button onClick={() => setEdit('new')}>Tambah pengguna</Button>
+        <Button data-tour="users" onClick={() => setEdit('new')}>Tambah pengguna</Button>
       </PageTitle>
       {q.isError ? (
         <ErrorBox error={q.error} retry={() => q.refetch()} />
