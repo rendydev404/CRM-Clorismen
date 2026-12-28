@@ -8,6 +8,7 @@ pub mod erp;
 pub mod error;
 pub mod home;
 pub mod imports;
+pub mod outbox;
 pub mod period;
 pub mod phone;
 pub mod rules;

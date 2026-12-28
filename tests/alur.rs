@@ -635,6 +635,9 @@ async fn chat_disalin_dibalas_dan_ai_dijeda(pool: PgPool) {
         assert_eq!(u.call("PUT", &format!("/chats/{budi}/ai"), json!({"on": on})).await.0, StatusCode::NO_CONTENT);
         assert_eq!(u.get(&format!("/chats/{budi}")).await["chat"]["ai"], ai);
     }
+    // Status AI yang berganti tidak mengubah siapa yang terakhir menulis.
+    crm::chat::sync(&u.st, true).await.unwrap();
+    assert_eq!(u.count(&*format!("select count(*) from chats where id = {budi} and last_by = 'admin'").leak()).await, 1);
     assert_eq!(u.call("PUT", "/chats/999/ai", json!({"on": true})).await.0, StatusCode::NOT_FOUND);
 
     // ChatGerCep membuang percakapan lama lalu membuat yang baru dengan id lain: riwayatnya tetap satu.
@@ -735,4 +738,49 @@ async fn sistem_memilih_pesan_dari_keadaan_pesanan(pool: PgPool) {
     sqlx::query("update customers set opted_out = true where name = 'Orang 3'").execute(db).await.unwrap();
     crm::rules::plan(&u.st).await.unwrap();
     assert!(queue().await.is_empty());
+}
+
+#[sqlx::test]
+async fn status_tiap_pesan_chat(pool: PgPool) {
+    // SendWia tiruan: 100 pesan per halaman, terbaru dulu.
+    let out: Seen = Arc::default();
+    let list = |State(out): State<Seen>, Query(q): Query<std::collections::HashMap<String, String>>| async move {
+        let from: usize = q.get("cursor").map_or(0, |c| c.parse().unwrap());
+        let all = out.lock().unwrap();
+        let next = from + 100;
+        Json(json!({"data": all.iter().skip(from).take(100).collect::<Vec<_>>(), "has_more": next < all.len(), "next_cursor": (next < all.len()).then(|| next.to_string())}))
+    };
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let one = |State(out): State<Seen>, Path(id): Path<String>| async move { Json(json!({"data": out.lock().unwrap().iter().find(|m| m["id"] == id.as_str())})) };
+    let r = Router::new().route("/api/v2/messages", get(list)).route("/api/v2/messages/{id}", get(one)).with_state(out.clone());
+    tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
+    let u = Uji::new(pool, Config { wa: Some(SendWia { base, key: "k".into(), account: "acc".into(), live: true }), ..Config::for_test() }).await;
+    let db = &u.st.db;
+    sqlx::query("insert into chats (phone_key, phone, name, remote_id, last_by, last_at) values ('81200000001', '6281200000001', 'Budi', 1, 'ai', now()), ('81200000002', '6281200000002', 'Ani', 2, 'customer', now())").execute(db).await.unwrap();
+    // Dua balasan berdempetan, satu dari HP (tidak dicatat SendWia), satu pesan customer di detik yang sama.
+    sqlx::query("insert into chat_messages (id, chat_id, by, text, at) select v.id, c.id, v.by, v.text, date_trunc('second', now()) - make_interval(secs => v.ago) from chats c, (values (1, 'ai', 'satu', 100), (2, 'ai', 'dua', 97), (3, 'customer', 'ya', 97), (4, 'admin', 'dari hp', 4000), (5, 'ai', 'terakhir', 10)) v(id, by, text, ago) where c.name = 'Budi'").execute(db).await.unwrap();
+    let at = |ago: i64| (chrono::Utc::now() - chrono::Duration::seconds(ago)).to_rfc3339();
+    let msg = |id: &str, to: &str, status: &str, ago: i64| json!({"id": format!("msg_{id}"), "body": match id { "w1" => "satu", "w2" => " dua ", _ => "terakhir" }, "direction": "out", "message_id": id, "to": to, "status": status, "template_id": null, "error": null, "created_at": at(ago), "sent_at": at(ago)});
+    let mut rows = vec![msg("w5", "6281200000001", "sent", 9), msg("w2", "6281200000001", "delivered", 96), msg("w1", "6281200000001", "read", 99)];
+    rows.extend((0..150).map(|i| msg(&format!("x{i}"), "6281299999999", "read", 5000 + i)));
+    let mut old = msg("lama", "6281200000002", "failed", 9000);
+    old["error"] = json!({"message": "[131049] ditahan Meta"});
+    rows.push(old);
+    *out.lock().unwrap() = rows;
+    crm::outbox::sync(&u.st).await.unwrap();
+    assert_eq!(u.count("select count(*) from wa_outbox").await, 154, "semua halaman terambil");
+    let id = u.count("select id from chats where name = 'Budi'").await;
+    let marks = async || u.get(&format!("/chats/{id}")).await["messages"].as_array().unwrap().iter().map(|m| format!("{}:{}", m["text"].as_str().unwrap(), m["status"].as_str().unwrap_or("-"))).collect::<Vec<_>>();
+    // Diurutkan menurut waktu, dan yang tidak dikenal SendWia tidak diberi tanda palsu.
+    assert_eq!(marks().await, ["dari hp:-", "satu:read", "dua:delivered", "ya:-", "terakhir:sent"]);
+    // Kabar lewat webhook: maju, tidak pernah mundur, dan terlihat di daftar.
+    for s in ["read", "delivered"] {
+        assert_eq!(u.hook("message.status", json!({"message_id": "w5", "status": s}), "rahasia-uji").await, StatusCode::OK);
+    }
+    crm::outbox::sync(&u.st).await.unwrap();
+    assert_eq!(marks().await[4], "terakhir:read");
+    let rows = u.get("/chats").await["rows"].clone();
+    let last = |n: &str| rows.as_array().unwrap().iter().find(|r| r["name"] == n).unwrap()["last_status"].clone();
+    assert_eq!((last("Budi"), last("Ani")), (json!("read"), Value::Null));
 }

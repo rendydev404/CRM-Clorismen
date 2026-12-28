@@ -90,6 +90,9 @@ async fn pull(st: &AppState, c: &ChatGercep) -> anyhow::Result<()> {
             break;
         }
     }
+    if changed.iter().any(|c| c.2) {
+        crate::outbox::spawn(st);
+    }
     // Yang terlama dulu: bila terputus di tengah, sisanya tetap di urutan teratas dan ditemukan lagi di putaran berikutnya.
     for (r, key, news) in changed.into_iter().rev() {
         store(st, c, &r, &key, news).await?;
@@ -129,6 +132,8 @@ async fn store(st: &AppState, c: &ChatGercep, r: &Conversation, key: &str, news:
             .bind(id).bind(ids).bind(found.iter().map(|m| by(&m.peran)).collect::<Vec<_>>()).bind(found.iter().map(|m| m.teks.clone()).collect::<Vec<_>>()).bind(found.iter().map(|m| m.waktu).collect::<Vec<_>>()).execute(&mut *tx).await?;
         merge_echoes(&mut tx, id, seen).await?;
     }
+    // Menurut ChatGerCep balasan admin yang terkirim terakhir adalah "AI" (lihat merge_echoes), jadi yang dipakai catatan di sini.
+    sqlx::query("update chats c set last_by = m.by from (select by from chat_messages where chat_id = $1 order by id desc limit 1) m where c.id = $1 and c.last_by <> m.by").bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -143,9 +148,6 @@ async fn merge_echoes(conn: &mut PgConnection, chat: i64, seen: i64) -> sqlx::Re
         // Satu gema menghapus tepat satu catatan admin, jadi teks yang memang dikirim dua kali tetap tampil dua kali.
         sqlx::query(sqlx::AssertSqlSafe(format!("with gone as (delete from chat_messages where id = (select m.id from chat_messages m, chat_messages a where a.id = $2 and {PAIR} order by m.id limit 1) returning at)
             update chat_messages c set by = 'admin', at = gone.at from gone where c.id = $2"))).bind(chat).bind(echo).execute(&mut *conn).await?;
-    }
-    if !echoes.is_empty() {
-        sqlx::query("update chats set last_by = (select by from chat_messages where chat_id = $1 order by id desc limit 1) where id = $1").bind(chat).execute(&mut *conn).await?;
     }
     Ok(())
 }
@@ -162,6 +164,9 @@ pub async fn worker(st: AppState) {
             tracing::warn!("chat: {now}");
         }
         last = now;
+        if let Err(e) = crate::outbox::sync(&st).await {
+            tracing::warn!("status pesan: {e:#}");
+        }
         tokio::time::sleep(Duration::from_secs(60)).await;
     }
 }
@@ -182,13 +187,16 @@ pub struct ChatRow {
     /// "customer" | "ai" | "admin"
     pub last_by: String,
     pub last_at: DateTime<Utc>,
+    /// Status pesan terakhir bila dari kita: sent, delivered, read, atau failed. null = tidak diketahui.
+    pub last_status: Option<String>,
     pub waiting: bool,
     /// "on" | "paused" | "muted" (dibisukan penyaring ChatGerCep)
     pub ai: String,
     pub paused_until: Option<DateTime<Utc>>,
 }
 fn columns() -> String {
-    format!("ch.id, coalesce(nullif(c.name, 'Customer'), nullif(ch.name, ''), ch.phone) as name, ch.phone, c.id as customer_id, ch.snippet, ch.last_by, ch.last_at, ({WAITING}) is true as waiting,
+    format!("ch.id, coalesce(nullif(c.name, 'Customer'), nullif(ch.name, ''), ch.phone) as name, ch.phone, c.id as customer_id, ch.snippet, ch.last_by, ch.last_at,
+        (select o.status from (select m.id from chat_messages m where m.chat_id = ch.id order by m.id desc limit 1) m join wa_outbox o on o.chat_message_id = m.id where ch.last_by <> 'customer') as last_status, ({WAITING}) is true as waiting,
         case when ch.ai = 'paused' and ch.paused_until <= now() then 'on' else ch.ai end as ai, ch.paused_until")
 }
 const FROM: &str = " from chats ch left join customers c on c.phone_key = ch.phone_key";
@@ -245,6 +253,10 @@ pub struct ChatMessage {
     pub by: String,
     pub text: String,
     pub error: Option<String>,
+    /// sent, delivered, read, atau failed. null = pesan customer, atau SendWia tidak mencatatnya (dikirim dari HP).
+    pub status: Option<String>,
+    /// Template, bukan tulisan AI: pesan otomatis dari ERP atau ChatGerCep.
+    pub template: bool,
     pub at: DateTime<Utc>,
 }
 #[derive(Debug, Serialize, sqlx::FromRow, TS)]
@@ -267,6 +279,8 @@ pub struct ChatThread {
     pub more: bool,
     /// Sampai kapan boleh dibalas. null = sudah lewat 24 jam sejak pesan terakhir customer.
     pub reply_until: Option<DateTime<Utc>>,
+    /// Customer pernah mengirim pesan.
+    pub replied: bool,
 }
 #[derive(Debug, Default, Deserialize)]
 pub struct ThreadQuery {
@@ -282,10 +296,11 @@ async fn show(_: User, State(st): State<AppState>, Path(id): Path<i64>, Query(q)
 
 async fn thread(st: &AppState, id: i64, limit: i64) -> ApiResult<ChatThread> {
     let chat: ChatRow = sqlx::query_as(sqlx::AssertSqlSafe(format!("select {}{FROM} where ch.id = $1", columns()))).bind(id).fetch_one(&st.db).await?;
-    let messages = sqlx::query_as::<_, ChatMessage>("select id, by, text, error, at from chat_messages where chat_id = $1 order by id desc limit $2").bind(id).bind(limit + 1).fetch_all(&st.db);
+    let messages = sqlx::query_as::<_, ChatMessage>("select m.id, m.by, m.text, coalesce(m.error, case when o.status = 'failed' then coalesce(o.error, 'Ditolak WhatsApp tanpa keterangan.') end) as error, o.status, coalesce(o.template, false) as template, m.at
+        from chat_messages m left join wa_outbox o on o.chat_message_id = m.id where m.chat_id = $1 order by m.id desc limit $2").bind(id).bind(limit + 1).fetch_all(&st.db);
     let at = sqlx::query_scalar::<_, Option<DateTime<Utc>>>("select customer_at from chats where id = $1").bind(id).fetch_one(&st.db);
     let customer = sqlx::query_as::<_, ChatCustomer>("select c.id, c.orders_count, c.total_spent, c.last_order_at, (select summary from orders o where o.customer_id = c.id and not o.cancelled order by o.ordered_at desc, o.id desc limit 1) as last_summary from customers c where c.id = $1").bind(chat.customer_id).fetch_optional(&st.db);
-    let sent = sqlx::query_as::<_, ChatMessage>("select -id as id, 'crm' as by, body as text, case when status = 'failed' then error end as error, sent_at as at from wa_messages where customer_id = $1 and sent_at is not null and body <> '' and status <> 'sending'").bind(chat.customer_id).fetch_all(&st.db);
+    let sent = sqlx::query_as::<_, ChatMessage>("select -id as id, 'crm' as by, body as text, case when status = 'failed' then error end as error, status, true as template, sent_at as at from wa_messages where customer_id = $1 and sent_at is not null and body <> '' and status <> 'sending'").bind(chat.customer_id).fetch_all(&st.db);
     let (mut messages, at, customer, sent) = tokio::try_join!(messages, at, customer, sent)?;
     let more = messages.len() as i64 > limit;
     messages.truncate(limit as usize);
@@ -294,7 +309,7 @@ async fn thread(st: &AppState, id: i64, limit: i64) -> ApiResult<ChatThread> {
     messages.extend(sent.into_iter().filter(|s| !more || oldest.is_some_and(|o| o <= s.at)));
     messages.sort_by_key(|m| m.at);
     let reply_until = at.map(|a| a + TimeDelta::hours(WINDOW_HOURS)).filter(|t| *t > Utc::now());
-    Ok(ChatThread { chat, customer, messages, more, reply_until })
+    Ok(ChatThread { chat, customer, messages, more, reply_until, replied: at.is_some() })
 }
 
 fn client(st: &AppState) -> ApiResult<&ChatGercep> {

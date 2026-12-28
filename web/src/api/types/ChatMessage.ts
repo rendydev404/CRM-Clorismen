@@ -4,4 +4,12 @@ export type ChatMessage = { id: number,
 /**
  * "customer" | "ai" | "admin" | "crm" (pesan otomatis dari CRM)
  */
-by: string, text: string, error: string | null, at: string, };
+by: string, text: string, error: string | null, 
+/**
+ * sent, delivered, read, atau failed. null = pesan customer, atau SendWia tidak mencatatnya (dikirim dari HP).
+ */
+status: string | null, 
+/**
+ * Template, bukan tulisan AI: pesan otomatis dari ERP atau ChatGerCep.
+ */
+template: boolean, at: string, };

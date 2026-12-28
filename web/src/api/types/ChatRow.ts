@@ -8,7 +8,11 @@ name: string, phone: string, customer_id: number | null, snippet: string,
 /**
  * "customer" | "ai" | "admin"
  */
-last_by: string, last_at: string, waiting: boolean, 
+last_by: string, last_at: string, 
+/**
+ * Status pesan terakhir bila dari kita: sent, delivered, read, atau failed. null = tidak diketahui.
+ */
+last_status: string | null, waiting: boolean, 
 /**
  * "on" | "paused" | "muted" (dibisukan penyaring ChatGerCep)
  */

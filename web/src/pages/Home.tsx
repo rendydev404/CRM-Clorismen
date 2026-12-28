@@ -181,7 +181,7 @@ function Progress({ greet }: { greet: ReactNode }) {
       ) : (
         <div className={cx('grid items-start gap-5 xl:grid-cols-[1.7fr_1fr]', q.isPlaceholderData && 'opacity-60')}>
           <div className="grid gap-5">
-            <Card title="Nilai belanja" note="Dari pesanan yang diimpor, menurut tanggal pesanan. Pesanan batal tidak dihitung.">
+            <Card title="Belanja customer yang bisa dihubungi" note="Hanya pesanan yang nomor HP-nya diketahui, seperti WhatsApp Retail dan Seller. Ini bukan omzet; omzet semua toko ada di ERP.">
               <div className="px-4 pb-4 sm:px-5">
                 <p className="num text-[28px] leading-tight font-bold sm:text-[32px]">{rp(total)}</p>
                 {change !== null ? (

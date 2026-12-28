@@ -15,4 +15,8 @@ more: boolean,
 /**
  * Sampai kapan boleh dibalas. null = sudah lewat 24 jam sejak pesan terakhir customer.
  */
-reply_until: string | null, };
+reply_until: string | null, 
+/**
+ * Customer pernah mengirim pesan.
+ */
+replied: boolean, };

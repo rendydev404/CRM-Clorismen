@@ -18,6 +18,7 @@ pub struct AppState {
     pub heavy: Arc<Semaphore>,
     /// Kapan chat terakhir disamakan dengan ChatGerCep, dan hasilnya.
     pub chat_sync: Arc<tokio::sync::Mutex<Option<LastSync>>>,
+    pub outbox_sync: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl AppState {
@@ -32,7 +33,7 @@ impl AppState {
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let http = reqwest::Client::builder().timeout(Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build()?;
-        Ok(Self { db, erp: None, cfg: Arc::new(cfg), http, login_tries: Arc::default(), hashing: Arc::new(Semaphore::new(4)), heavy: Arc::new(Semaphore::new(2)), chat_sync: Arc::default() })
+        Ok(Self { db, erp: None, cfg: Arc::new(cfg), http, login_tries: Arc::default(), hashing: Arc::new(Semaphore::new(4)), heavy: Arc::new(Semaphore::new(2)), chat_sync: Arc::default(), outbox_sync: Arc::default() })
     }
 
     pub async fn for_test(p: PgPool, cfg: Config) -> Self {

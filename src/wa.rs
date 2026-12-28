@@ -409,6 +409,7 @@ async fn webhook(State(st): State<AppState>, headers: HeaderMap, body: Bytes) ->
         "message.status" | "message.failed" => {
             let (Some(id), Some(status)) = (d["message_id"].as_str(), if kind == "message.failed" { Some("failed") } else { d["status"].as_str() }) else { return Ok(StatusCode::OK) };
             let error = (status == "failed").then(|| d["error"]["message"].as_str().unwrap_or("Pesan gagal terkirim tanpa keterangan dari Meta.").chars().take(400).collect::<String>());
+            crate::outbox::update(&st.db, id, status, error.as_deref()).await?;
             // Kabar bisa mendahului jawaban kirim: tunggu sebentar bila masih ada pesan yang sedang dikirim.
             for wait in [0, 1500] {
                 tokio::time::sleep(Duration::from_millis(wait)).await;

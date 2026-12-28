@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ArrowLeft, Bot, Hand, SendHorizontal } from 'lucide-react'
+import { ArrowLeft, Bot, Check, CheckCheck, CircleAlert, Hand, SendHorizontal } from 'lucide-react'
 import { Fragment, type ReactNode, useState } from 'react'
 import { toast } from 'sonner'
 import { api } from '@/api/client'
@@ -75,7 +75,8 @@ export default function Chat() {
                       <span className="truncate font-semibold">{r.name}</span>
                       <time className="num shrink-0 text-[12.5px] text-muted">{when(r.last_at)}</time>
                     </span>
-                    <span className="mt-0.5 flex items-center gap-2">
+                    <span className="mt-0.5 flex items-center gap-1.5 text-muted">
+                      <Tick status={r.last_status} bare />
                       <span className="min-w-0 flex-1 truncate text-[13px] text-muted">
                         {WHO[r.last_by] && `${WHO[r.last_by]}: `}
                         {r.snippet}
@@ -104,6 +105,25 @@ export default function Chat() {
         </div>
       )}
     </div>
+  )
+}
+
+/** Tanda seperti di WhatsApp: satu centang terkirim, dua centang sampai, dua centang biru dibaca. */
+const TICK: Record<string, [typeof Check, string, string]> = {
+  sent: [Check, 'Terkirim', ''],
+  delivered: [CheckCheck, 'Sampai', ''],
+  read: [CheckCheck, 'Dibaca', 'text-brand-ink'],
+  failed: [CircleAlert, 'Gagal', 'text-bad'],
+}
+function Tick({ status, bare }: { status: string | null; bare?: boolean }) {
+  const t = TICK[status ?? '']
+  if (!t) return null
+  const [Icon, label, color] = t
+  return (
+    <span className={cx('inline-flex shrink-0 items-center gap-1', color)} title={bare ? label : undefined}>
+      <Icon size={bare ? 15 : 14} strokeWidth={2.2} role={bare ? 'img' : undefined} aria-label={bare ? label : undefined} aria-hidden={bare ? undefined : true} />
+      {!bare && label}
+    </span>
   )
 }
 
@@ -171,10 +191,10 @@ function Thread({ id }: { id: number }) {
               </Fragment>
             )
           })}
-          {reply.isPending && <Bubble m={{ id: 0, by: 'admin', text: reply.variables, error: null, at: new Date(reply.submittedAt).toISOString() }} sending />}
+          {reply.isPending && <Bubble m={{ id: 0, by: 'admin', text: reply.variables, error: null, status: null, template: false, at: new Date(reply.submittedAt).toISOString() }} sending />}
         </div>
       </div>
-      <Composer id={id} until={d.reply_until} ai={d.chat.ai} busy={reply.isPending} send={(text, failed) => reply.mutate(text, { onError: failed })} />
+      <Composer id={id} until={d.reply_until} replied={d.replied} ai={d.chat.ai} busy={reply.isPending} send={(text, failed) => reply.mutate(text, { onError: failed })} />
     </section>
   )
 }
@@ -183,10 +203,13 @@ function Bubble({ m, sending }: { m: ChatMessage; sending?: boolean }) {
   const mine = m.by !== 'customer'
   return (
     <div className={cx('max-w-[85%] sm:max-w-[72%]', mine ? 'justify-self-end' : 'justify-self-start')}>
-      {mine && <p className="mb-0.5 text-right text-[12px] font-semibold text-muted">{LABEL[m.by]}</p>}
+      {mine && <p className="mb-0.5 text-right text-[12px] font-semibold text-muted">{m.by === 'ai' && m.template ? 'Pesan otomatis' : LABEL[m.by]}</p>}
       <div className={cx('rounded-xl px-3.5 py-2', mine ? 'rounded-br-sm bg-soft' : 'rounded-bl-sm bg-card', sending && 'opacity-60')}>
         <p className="whitespace-pre-line [overflow-wrap:anywhere]">{linked(m.text)}</p>
-        <p className="num mt-0.5 text-right text-[11.5px] text-muted">{sending ? 'Mengirim…' : jam(m.at)}</p>
+        <p className="num mt-0.5 flex items-center justify-end gap-2 text-[11.5px] text-muted">
+          {sending ? 'Mengirim…' : jam(m.at)}
+          <Tick status={m.status} />
+        </p>
       </div>
       {m.error && <p className="mt-0.5 text-right text-[12.5px] font-medium text-bad">Tidak terkirim. {m.error}</p>}
     </div>
@@ -233,14 +256,14 @@ function Ai({ chat }: { chat: ChatRow }) {
 /** Tulisan yang belum dikirim tetap ada saat berpindah chat. */
 const drafts = new Map<number, string>()
 
-function Composer({ id, until, ai, busy, send }: { id: number; until: string | null; ai: string; busy: boolean; send: (text: string, failed: () => void) => void }) {
+function Composer({ id, until, replied, ai, busy, send }: { id: number; until: string | null; replied: boolean; ai: string; busy: boolean; send: (text: string, failed: () => void) => void }) {
   const admin = useMe().role === 'admin'
   const [text, setText] = useState(drafts.get(id) ?? '')
   const write = (v: string) => (drafts.set(id, v), setText(v))
   if (!until)
     return (
       <p className="border-t px-4 py-3.5 text-[13.5px] text-muted sm:px-5">
-        Sudah lebih dari 24 jam sejak customer terakhir chat, jadi WhatsApp tidak menerima balasan biasa. Kotak balas muncul lagi begitu customer mengirim pesan.
+        {replied ? 'Sudah lebih dari 24 jam sejak customer terakhir chat, jadi WhatsApp tidak menerima balasan biasa.' : 'Customer ini belum pernah membalas, jadi WhatsApp belum menerima balasan biasa.'} Kotak balas muncul begitu customer mengirim pesan.
       </p>
     )
   const submit = () => {
