@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ArrowLeft, Bot, BotOff, Check, CheckCheck, CircleAlert, ContactRound, Hand, SendHorizontal, SlidersHorizontal } from 'lucide-react'
+import { ArrowLeft, Bot, BotOff, Check, CheckCheck, CircleAlert, ContactRound, Hand, SendHorizontal, SlidersHorizontal, UserRound } from 'lucide-react'
 import { Fragment, lazy, type ReactNode, Suspense, useState } from 'react'
 import { toast } from 'sonner'
 import { api } from '@/api/client'
@@ -88,7 +88,7 @@ export default function Chat() {
                     <span className="mt-0.5 flex items-center gap-1.5 text-muted">
                       <Tick status={r.last_status} bare />
                       <span className="min-w-0 flex-1 truncate text-[13px] text-muted">
-                        {WHO[r.last_by] && `${WHO[r.last_by]}: `}
+                        {WHO[r.last_by] && <span className={cx(r.last_by === 'admin' && 'font-semibold text-brand-ink')}>{WHO[r.last_by]}: </span>}
                         {r.snippet}
                       </span>
                       {r.waiting ? <Chip tone="warn">Perlu dibalas</Chip> : r.ai_silent ? <Chip>Tanpa AI</Chip> : r.ai !== 'on' && <Chip>AI dijeda</Chip>}
@@ -212,10 +212,17 @@ function Thread({ id }: { id: number }) {
 
 function Bubble({ m, sending }: { m: ChatMessage; sending?: boolean }) {
   const mine = m.by !== 'customer'
+  const admin = m.by === 'admin'
   return (
     <div className={cx('max-w-[85%] sm:max-w-[72%]', mine ? 'justify-self-end' : 'justify-self-start')}>
-      {mine && <p className="mb-0.5 text-right text-[12px] font-semibold text-muted">{m.by === 'ai' && m.template ? 'Pesan otomatis' : LABEL[m.by]}</p>}
-      <div className={cx('rounded-xl px-3.5 py-2', mine ? 'rounded-br-sm bg-soft' : 'rounded-bl-sm bg-card', sending && 'opacity-60')}>
+      {admin ? (
+        <p className="by-admin mb-1 ml-auto flex w-fit items-center gap-1 rounded-full px-2.5 py-0.5 text-[12px] font-bold">
+          <UserRound size={13} strokeWidth={2.6} aria-hidden /> {LABEL.admin}
+        </p>
+      ) : (
+        mine && <p className="mb-0.5 text-right text-[12px] font-semibold text-muted">{m.by === 'ai' && m.template ? 'Pesan otomatis' : LABEL[m.by]}</p>
+      )}
+      <div className={cx('rounded-xl px-3.5 py-2', mine ? 'rounded-br-sm' : 'rounded-bl-sm', admin ? 'by-admin' : mine ? 'bg-soft' : 'bg-card', sending && 'opacity-60')}>
         <p className="whitespace-pre-line [overflow-wrap:anywhere]">{linked(m.text)}</p>
         <p className="num mt-0.5 flex items-center justify-end gap-2 text-[11.5px] text-muted">
           {sending ? 'Mengirim…' : jam(m.at)}

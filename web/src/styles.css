@@ -140,6 +140,9 @@
   .tab span { font-weight: 500; font-variant-numeric: tabular-nums; }
 
   .link { color: var(--brand-ink); font-weight: 600; }
+  /* Balasan yang ditulis orang, supaya beda sekilas dari AI dan pesan otomatis. Jam, centang, dan link di dalamnya ikut terang. */
+  .by-admin { --muted: #e3f3fb; --brand-ink: #c4f4ff; --bad: #ffe9ec; --brand: #fff; background: #0569a0; color: #fff; }
+  .dark .by-admin { background: #0a6fa3; }
   .link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
   .table { width: 100%; font-size: 13.5px; }
