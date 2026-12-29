@@ -48,6 +48,43 @@ pub struct Conversation {
     pub bot: String,
     #[serde(default)]
     pub jeda_sampai: i64,
+    /// null = nomornya tidak tersimpan sebagai kontak.
+    #[serde(default)]
+    pub kontak: Option<Saved>,
+    #[serde(default)]
+    pub kontak_diam: bool,
+}
+#[derive(Debug, Clone, Deserialize)]
+pub struct Saved {
+    pub nama: Option<String>,
+    pub aturan: String,
+}
+#[derive(Debug, Deserialize)]
+pub struct Contact {
+    pub telepon: String,
+    pub nama: Option<String>,
+    /// umum, balas, atau diam. Kosong untuk saran.
+    #[serde(default)]
+    pub aturan: String,
+}
+#[derive(Debug, Deserialize)]
+pub struct Rules {
+    pub umum: i64,
+    pub balas: i64,
+    pub diam: i64,
+}
+#[derive(Debug, Deserialize)]
+pub struct Source {
+    pub label: String,
+}
+#[derive(Debug, Deserialize)]
+pub struct Contacts {
+    pub abaikan_kontak: bool,
+    pub jumlah: Rules,
+    pub data: Vec<Contact>,
+    pub berikutnya: Option<i64>,
+    pub saran: Vec<Contact>,
+    pub hp: Option<Source>,
 }
 #[derive(Debug, Clone, Deserialize)]
 pub struct Message {
@@ -105,4 +142,33 @@ pub async fn delivery(http: &reqwest::Client, cg: &ChatGercep, id: &str) -> Resu
 pub async fn set_ai(http: &reqwest::Client, cg: &ChatGercep, conversation: i64, on: bool, minutes: i32) -> Result<Conversation, Rejected> {
     let body = if on { json!({"bot": "lanjut", "layani_lagi": true}) } else { json!({"bot": "jeda", "menit": minutes}) };
     call(http, cg, Method::PATCH, &format!("/nomor/{}/percakapan/{conversation}", cg.number), Some(body)).await
+}
+
+pub async fn contacts(http: &reqwest::Client, cg: &ChatGercep, find: &str, rule: &str, from: i64, count: i64) -> Result<Contacts, Rejected> {
+    let find = reqwest::Url::parse_with_params("http://x", [("cari", find)]).ok().and_then(|u| u.query().map(String::from)).unwrap_or_default();
+    call(http, cg, Method::GET, &format!("/nomor/{}/kontak?{find}&aturan={rule}&mulai={from}&batas={count}", cg.number), None).await
+}
+/// (nomor, nama, aturan). Nama kosong dan aturan null = yang lama dipertahankan.
+pub async fn save_contacts<'a>(http: &reqwest::Client, cg: &ChatGercep, rows: impl Iterator<Item = (&'a str, &'a str, Option<&'a str>)>) -> Result<i64, Rejected> {
+    let data: Vec<Value> = rows.map(|(phone, name, rule)| {
+        let mut r = json!({"telepon": phone, "nama": name});
+        if let Some(rule) = rule {
+            r["aturan"] = json!(rule);
+        }
+        r
+    }).collect();
+    let j: Value = call(http, cg, Method::PUT, &format!("/nomor/{}/kontak", cg.number), Some(json!({"data": data}))).await?;
+    Ok(j["disimpan"].as_i64().unwrap_or_default())
+}
+pub async fn delete_contacts(http: &reqwest::Client, cg: &ChatGercep, phones: &[String]) -> Result<(), Rejected> {
+    call::<Value>(http, cg, Method::DELETE, &format!("/nomor/{}/kontak", cg.number), Some(json!({"telepon": phones}))).await.map(|_| ())
+}
+/// Sakelar umum: AI tidak membalas kontak tersimpan.
+pub async fn set_contacts_silent(http: &reqwest::Client, cg: &ChatGercep, silent: bool) -> Result<(), Rejected> {
+    call::<Value>(http, cg, Method::PATCH, &format!("/nomor/{}/kontak", cg.number), Some(json!({"abaikan_kontak": silent}))).await.map(|_| ())
+}
+/// Salin kontak dari HP nomor yang pengetahuannya dipakai nomor resmi ini. Hasilnya jumlah kontak.
+pub async fn pull_contacts(http: &reqwest::Client, cg: &ChatGercep) -> Result<i64, Rejected> {
+    let j: Value = call(http, cg, Method::POST, &format!("/nomor/{}/kontak/ambil", cg.number), None).await?;
+    Ok(j["jumlah"].as_i64().unwrap_or_default())
 }

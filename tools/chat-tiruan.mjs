@@ -17,7 +17,13 @@ chat(2, p(1), 'andi', [[46, 'pelanggan', 'Paket saya kok belum sampai ya, sudah 
 chat(3, p(2), null, [[9, 'pelanggan', 'botolnya bocor pas sampai, bisa ditukar?']]);
 chat(4, '6285700001111', 'Dewi', [[60 * 30, 'pelanggan', 'Ini Clorismen yang di Shopee?'], [60 * 30 - 1, 'ai', 'Betul Kak, ini nomor resmi Clorismen. Ada yang bisa dibantu?']]);
 for (let i = 5; i < 42; i++) chat(i, p(i), '', [[60 * 24 * (i - 3), 'pelanggan', 'Ada promo bulan ini kak?'], [60 * 24 * (i - 3) - 1, 'ai', 'Saat ini belum ada promo khusus Kak. Harga resminya bisa dilihat di https://clorismen.co.id']]);
-const bentuk = c => ({id: c.id, telepon: c.telepon, nama: c.nama, cuplikan: c.cuplikan, pengirim_akhir: c.pengirim_akhir, jumlah: c.jumlah, terakhir_pada: c.terakhir_pada, bot: c.bisu ? 'dibisukan' : c.jeda > kini() ? 'dijeda' : 'aktif', jeda_sampai: c.jeda});
+// Kontak & aturan AI: telepon -> {nama, aturan}
+const kontak = new Map([[p(2), {nama: 'Citra Gudang', aturan: 'diam'}], ['6285700009999', {nama: 'Ekspedisi J&T', aturan: 'diam'}], [p(5), {nama: 'Pelanggan setia', aturan: 'balas'}]]);
+for (let i = 0; i < 70; i++) kontak.set(`6281311${String(100000 + i * 37)}`, {nama: `Kontak HP ${i + 1}`, aturan: 'umum'});
+let sakelar = false;
+const saran = [{telepon: '6285700001111', nama: 'Dewi'}, {telepon: p(7), nama: null}, {telepon: '6285711112222', nama: 'HR Recruitment'}];
+const diam = t => { const k = kontak.get(t); return !!k && (k.aturan === 'diam' || (k.aturan === 'umum' && sakelar)); };
+const bentuk = c => ({kontak: kontak.get(c.telepon) ?? null, kontak_diam: diam(c.telepon), id: c.id, telepon: c.telepon, nama: c.nama, cuplikan: c.cuplikan, pengirim_akhir: c.pengirim_akhir, jumlah: c.jumlah, terakhir_pada: c.terakhir_pada, bot: c.bisu ? 'dibisukan' : c.jeda > kini() ? 'dijeda' : 'aktif', jeda_sampai: c.jeda});
 createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x'), j = (s, b) => (res.writeHead(s, {'content-type': 'application/json'}), res.end(JSON.stringify(b)));
   const isi = await new Promise(r => { let b = ''; req.on('data', d => (b += d)).on('end', () => r(b ? JSON.parse(b) : {})); });
@@ -25,6 +31,15 @@ createServer(async (req, res) => {
   // Untuk uji: customer mengirim pesan. POST /masuk {id, teks}
   if (u.pathname === '/masuk') return tulis(chats.get(String(isi.id)), 'pelanggan', isi.teks), j(200, {});
   if (req.headers.authorization !== 'Bearer contoh') return j(401, {galat: {kode: 'key_tidak_sah', pesan: 'API key tidak sah.'}});
+  if (u.pathname === '/api/v1/nomor/3/kontak/ambil') return kontak.set('6281399990000', {nama: 'Kontak dari HP', aturan: 'umum'}), j(200, {jumlah: 1});
+  if (u.pathname === '/api/v1/nomor/3/kontak') {
+    if (req.method === 'PUT') return isi.data.forEach(k => { const l = kontak.get(k.telepon); kontak.set(k.telepon, {nama: k.nama || l?.nama || null, aturan: k.aturan ?? l?.aturan ?? 'umum'}); }), j(200, {disimpan: isi.data.length, dilewati: 0});
+    if (req.method === 'PATCH') return (sakelar = isi.abaikan_kontak), j(200, {abaikan_kontak: sakelar});
+    if (req.method === 'DELETE') return isi.telepon.forEach(t => kontak.delete(t)), j(200, {dihapus: isi.telepon.length});
+    const s = n => u.searchParams.get(n) ?? '', mulai = Number(s('mulai')), batas = Number(s('batas')) || 50, n = a => [...kontak.values()].filter(k => k.aturan === a).length;
+    const ada = [...kontak].map(([telepon, k]) => ({telepon, ...k})).filter(k => (!s('aturan') || k.aturan === s('aturan')) && `${k.nama} ${k.telepon}`.toLowerCase().includes(s('cari').toLowerCase())).sort((a, b) => (a.nama ?? '~').localeCompare(b.nama ?? '~', 'id', {numeric: true}));
+    return j(200, {abaikan_kontak: sakelar, jumlah: {umum: n('umum'), balas: n('balas'), diam: n('diam')}, data: ada.slice(mulai, mulai + batas), berikutnya: ada.length > mulai + batas ? mulai + batas : null, saran: mulai || s('cari') || s('aturan') ? [] : saran.filter(x => !kontak.has(x.telepon)), hp: {nomor_id: '2', label: 'clorismen cs'}});
+  }
   if (u.pathname.startsWith('/api/v1/pesan/')) return j(200, antre.get(u.pathname.split('/').pop()) ?? {status: 'antre'});
   if (!m || (m[1] && !c)) return j(404, {galat: {kode: 'tidak_ditemukan', pesan: 'Percakapan tidak ditemukan.'}});
   if (!m[1]) {

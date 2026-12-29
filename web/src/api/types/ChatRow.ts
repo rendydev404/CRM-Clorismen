@@ -20,4 +20,12 @@ started: boolean,
 /**
  * "on" | "paused" | "muted" (dibisukan penyaring ChatGerCep)
  */
-ai: string, paused_until: string | null, };
+ai: string, paused_until: string | null, 
+/**
+ * Aturan kontaknya: "default" | "always" | "never". null = nomornya tidak tersimpan.
+ */
+contact_rule: string | null, 
+/**
+ * AI tidak membalas chat ini karena aturan kontaknya.
+ */
+ai_silent: boolean, };

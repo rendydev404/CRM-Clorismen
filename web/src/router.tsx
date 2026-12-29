@@ -40,9 +40,16 @@ export const chatRoute = createRoute({
   validateSearch: (s: Record<string, unknown>): ChatSearch => ({ id: Number.isInteger(Number(s.id)) && Number(s.id) > 0 ? Number(s.id) : undefined, q: text(s.q), waiting: s.waiting === true || s.waiting === 'true' ? true : undefined }),
   component: lazyRouteComponent(() => import('./pages/Chat')),
 })
+type ContactSearch = { q?: string; rule?: 'default' | 'always' | 'never' }
+export const contactsRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/chat/kontak',
+  validateSearch: (s: Record<string, unknown>): ContactSearch => ({ q: text(s.q), rule: one(s.rule, ['default', 'always', 'never']) }),
+  component: lazyRouteComponent(() => import('./pages/Contacts')),
+})
 export const templatesRoute = createRoute({ getParentRoute: () => root, path: '/template', component: lazyRouteComponent(() => import('./pages/Templates')) })
 
-const tree = root.addChildren([homeRoute, customersRoute, customerRoute, importRoute, importMapRoute, waRoute, chatRoute, templatesRoute, usersRoute, profileRoute])
+const tree = root.addChildren([homeRoute, customersRoute, customerRoute, importRoute, importMapRoute, waRoute, chatRoute, contactsRoute, templatesRoute, usersRoute, profileRoute])
 
 export const makeRouter = () =>
   createRouter({

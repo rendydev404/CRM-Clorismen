@@ -42,7 +42,23 @@ fn ai(c: &Conversation) -> (&'static str, Option<DateTime<Utc>>) {
     }
 }
 
-type Known = HashMap<String, (Option<i64>, i32, Option<DateTime<Utc>>, String, Option<DateTime<Utc>>)>;
+/// Yang sudah tersimpan tentang satu percakapan, untuk mengenali yang berubah.
+#[derive(sqlx::FromRow)]
+struct Known {
+    phone_key: String,
+    remote_id: Option<i64>,
+    total: i32,
+    last_at: Option<DateTime<Utc>>,
+    ai: String,
+    paused_until: Option<DateTime<Utc>>,
+    contact_name: Option<String>,
+    contact_rule: Option<String>,
+    ai_silent: bool,
+}
+/// Kontak tersimpan: (nama, aturan).
+fn contact(c: &Conversation) -> (Option<&str>, Option<&'static str>) {
+    (c.kontak.as_ref().map(|k| k.nama.as_deref().unwrap_or_default()), c.kontak.as_ref().map(|k| crate::contacts::rule(&k.aturan)))
+}
 
 /// Samakan dengan ChatGerCep. `force`: jangan memakai hasil yang baru saja diambil. true = ada yang berubah.
 pub async fn sync(st: &AppState, force: bool) -> Result<bool, Rejected> {
@@ -81,15 +97,15 @@ async fn pull(st: &AppState, c: &ChatGercep) -> anyhow::Result<bool> {
         let page = cg::conversations(&st.http, c, after.as_deref()).await.map_err(PullError)?;
         let rows: Vec<(Conversation, String)> = page.data.into_iter().filter_map(|r| r.telepon.as_deref().and_then(phone::key).map(|k| (r, k))).collect();
         let keys: Vec<String> = rows.iter().map(|r| r.1.clone()).collect();
-        let known: Known = sqlx::query_as::<_, (String, Option<i64>, i32, Option<DateTime<Utc>>, String, Option<DateTime<Utc>>)>("select phone_key, remote_id, total, last_at, ai, paused_until from chats where phone_key = any($1)")
-            .bind(keys).fetch_all(&st.db).await?.into_iter().map(|r| (r.0, (r.1, r.2, r.3, r.4, r.5))).collect();
+        let known: HashMap<String, Known> = sqlx::query_as::<_, Known>("select phone_key, remote_id, total, last_at, ai, paused_until, contact_name, contact_rule, ai_silent from chats where phone_key = any($1)")
+            .bind(keys).fetch_all(&st.db).await?.into_iter().map(|r| (r.phone_key.clone(), r)).collect();
         let before = changed.len();
         for (r, key) in rows {
             let total = r.jumlah.masuk + r.jumlah.ai + r.jumlah.manusia;
             let old = known.get(&key);
-            let news = old.is_none_or(|k| k.0.is_none_or(|id| id.to_string() != r.id) || k.1 != total || k.2 != time(r.terakhir_pada));
+            let news = old.is_none_or(|k| k.remote_id.is_none_or(|id| id.to_string() != r.id) || k.total != total || k.last_at != time(r.terakhir_pada));
             let (state, until) = ai(&r);
-            if news || old.is_some_and(|k| k.3 != state || k.4 != until) {
+            if news || old.is_some_and(|k| k.ai != state || k.paused_until != until || k.ai_silent != r.kontak_diam || (k.contact_name.as_deref(), k.contact_rule.as_deref()) != contact(&r)) {
                 changed.push((r, key, news));
             }
         }
@@ -130,11 +146,12 @@ async fn store(st: &AppState, c: &ChatGercep, r: &Conversation, key: &str, news:
     let customer_at = found.iter().filter(|m| m.peran == "pelanggan").map(|m| m.waktu).max().and_then(time);
     let (state, until) = ai(r);
     let mut tx = st.db.begin().await?;
-    let id: i64 = sqlx::query_scalar("insert into chats as c (phone_key, phone, name, remote_id, total, snippet, last_by, last_at, customer_at, ai, paused_until) values ($1, $2, $3, $4, $5, $6, $7, coalesce($8, now()), $9, $10, $11)
+    let id: i64 = sqlx::query_scalar("insert into chats as c (phone_key, phone, name, remote_id, total, snippet, last_by, last_at, customer_at, ai, paused_until, contact_name, contact_rule, ai_silent) values ($1, $2, $3, $4, $5, $6, $7, coalesce($8, now()), $9, $10, $11, $12, $13, $14)
         on conflict (phone_key) do update set phone = excluded.phone, name = case when excluded.name = '' then c.name else excluded.name end, remote_id = excluded.remote_id, total = excluded.total, snippet = excluded.snippet,
-            last_by = excluded.last_by, last_at = excluded.last_at, customer_at = greatest(c.customer_at, excluded.customer_at), ai = excluded.ai, paused_until = excluded.paused_until returning id")
+            last_by = excluded.last_by, last_at = excluded.last_at, customer_at = greatest(c.customer_at, excluded.customer_at), ai = excluded.ai, paused_until = excluded.paused_until,
+            contact_name = excluded.contact_name, contact_rule = excluded.contact_rule, ai_silent = excluded.ai_silent returning id")
         .bind(key).bind(r.telepon.as_deref().unwrap_or_default()).bind(r.nama.as_deref().unwrap_or_default()).bind(remote).bind(r.jumlah.masuk + r.jumlah.ai + r.jumlah.manusia)
-        .bind(r.cuplikan.as_deref().unwrap_or_default()).bind(by(&r.pengirim_akhir)).bind(time(r.terakhir_pada)).bind(customer_at).bind(state).bind(until).fetch_one(&mut *tx).await?;
+        .bind(r.cuplikan.as_deref().unwrap_or_default()).bind(by(&r.pengirim_akhir)).bind(time(r.terakhir_pada)).bind(customer_at).bind(state).bind(until).bind(contact(r).0).bind(contact(r).1).bind(r.kontak_diam).fetch_one(&mut *tx).await?;
     if !found.is_empty() {
         let ids: Vec<i64> = found.iter().filter_map(|m| m.id.parse().ok()).collect();
         sqlx::query("insert into chat_messages (id, chat_id, by, text, at) select t.id, $1, t.by, t.text, to_timestamp(t.at) from unnest($2::bigint[], $3::text[], $4::text[], $5::bigint[]) t (id, by, text, at) on conflict (id) do nothing")
@@ -231,12 +248,16 @@ pub struct ChatRow {
     /// "on" | "paused" | "muted" (dibisukan penyaring ChatGerCep)
     pub ai: String,
     pub paused_until: Option<DateTime<Utc>>,
+    /// Aturan kontaknya: "default" | "always" | "never". null = nomornya tidak tersimpan.
+    pub contact_rule: Option<String>,
+    /// AI tidak membalas chat ini karena aturan kontaknya.
+    pub ai_silent: bool,
 }
 fn columns() -> String {
-    format!("ch.id, coalesce(nullif(c.name, 'Customer'), nullif(ch.name, ''), ch.phone) as name, ch.phone, c.id as customer_id, coalesce(left(regexp_replace(w.body, '\\s+', ' ', 'g'), 120), ch.snippet) as snippet,
+    format!("ch.id, coalesce(nullif(c.name, 'Customer'), nullif(ch.contact_name, ''), nullif(ch.name, ''), ch.phone) as name, ch.phone, c.id as customer_id, coalesce(left(regexp_replace(w.body, '\\s+', ' ', 'g'), 120), ch.snippet) as snippet,
         case when w.id is null then coalesce(ch.last_by, 'crm') else 'crm' end as last_by, coalesce(ch.sort_at, now()) as last_at, ch.remote_id is not null as started,
         coalesce(w.status, (select o.status from (select m.id from chat_messages m where m.chat_id = ch.id order by m.id desc limit 1) m join wa_outbox o on o.chat_message_id = m.id where ch.last_by <> 'customer')) as last_status, ({WAITING}) is true as waiting,
-        case when ch.ai = 'paused' and ch.paused_until <= now() then 'on' else ch.ai end as ai, ch.paused_until")
+        case when ch.ai = 'paused' and ch.paused_until <= now() then 'on' else ch.ai end as ai, ch.paused_until, ch.contact_rule, ch.ai_silent")
 }
 /// `w`: pesan otomatis dari CRM, hanya bila itu yang terakhir di chat ini.
 const FROM: &str = " from chats ch left join customers c on c.phone_key = ch.phone_key left join wa_messages w on w.id = ch.crm_id and (ch.last_at is null or ch.crm_at > ch.last_at)";
@@ -271,7 +292,7 @@ async fn list(_: User, State(st): State<AppState>, Query(q): Query<ChatQuery>) -
     }
     let text = q.q.trim();
     if !text.is_empty() {
-        b.push(" and (c.name ilike ").push_bind(like(text)).push(" or ch.name ilike ").push_bind(like(text));
+        b.push(" and (c.name ilike ").push_bind(like(text)).push(" or ch.name ilike ").push_bind(like(text)).push(" or ch.contact_name ilike ").push_bind(like(text));
         if let Some(d) = phone::digits(text) {
             b.push(" or ch.phone_key like ").push_bind(format!("%{d}%"));
         }
@@ -352,7 +373,7 @@ async fn thread(st: &AppState, id: i64, limit: i64) -> ApiResult<ChatThread> {
     Ok(ChatThread { chat, customer, messages, more, reply_until, replied: at.is_some() })
 }
 
-fn client(st: &AppState) -> ApiResult<&ChatGercep> {
+pub fn client(st: &AppState) -> ApiResult<&ChatGercep> {
     st.cfg.chat.as_ref().ok_or_else(|| AppError::bad("Kunci ChatGerCep belum dipasang di server."))
 }
 async fn remote(st: &AppState, id: i64) -> ApiResult<(i64, Option<DateTime<Utc>>, Option<DateTime<Utc>>)> {

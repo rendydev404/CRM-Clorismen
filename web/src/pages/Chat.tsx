@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ArrowLeft, Bot, Check, CheckCheck, CircleAlert, Hand, SendHorizontal } from 'lucide-react'
-import { Fragment, type ReactNode, useState } from 'react'
+import { ArrowLeft, Bot, BotOff, Check, CheckCheck, CircleAlert, ContactRound, Hand, SendHorizontal, SlidersHorizontal } from 'lucide-react'
+import { Fragment, lazy, type ReactNode, Suspense, useState } from 'react'
 import { toast } from 'sonner'
 import { api } from '@/api/client'
 import { useMe } from '@/api/me'
@@ -14,6 +14,9 @@ import { useLive } from '@/lib/live'
 import { chatRoute } from '@/router'
 import { Button, Chip, cx, Empty, ErrorBox, Skeleton, Textarea } from '@/ui'
 import { Search } from '@/ui/Search'
+
+/** Dimuat hanya saat aturan sebuah kontak dibuka. */
+const ContactForm = lazy(() => import('./Contacts').then((m) => ({ default: m.ContactForm })))
 
 /** Pesan baru dikabari server saat itu juga. Bertanya berkala hanya cadangan, dan baru sering bila sambungannya putus. */
 const useEvery = () => (useLive() ? 60_000 : 5_000)
@@ -36,7 +39,12 @@ export default function Chat() {
     <div className="card grid h-[calc(100dvh-68px-2rem-var(--dock))] min-h-96 overflow-hidden sm:h-[calc(100dvh-68px-3rem-var(--dock))] lg:grid-cols-[21rem_1fr]">
       <section aria-label="Daftar chat" data-tour="chat-list" className={cx('flex min-h-0 min-w-0 flex-col lg:border-r', !!s.id && 'max-lg:hidden')}>
         <div className="grid gap-3 p-4 pb-3">
-          <h1 className="text-[19px]">Chat</h1>
+          <div className="flex items-center justify-between gap-3">
+            <h1 className="text-[19px]">Chat</h1>
+            <Link to="/chat/kontak" className="btn btn-sm">
+              <ContactRound size={15} /> Kontak
+            </Link>
+          </div>
           <div className="flex">
             <Search full value={s.q} label="Cari nama atau nomor HP" onChange={(v) => go({ search: { ...s, q: v }, replace: true })} />
           </div>
@@ -83,7 +91,7 @@ export default function Chat() {
                         {WHO[r.last_by] && `${WHO[r.last_by]}: `}
                         {r.snippet}
                       </span>
-                      {r.waiting ? <Chip tone="warn">Perlu dibalas</Chip> : r.ai !== 'on' && <Chip>AI dijeda</Chip>}
+                      {r.waiting ? <Chip tone="warn">Perlu dibalas</Chip> : r.ai_silent ? <Chip>Tanpa AI</Chip> : r.ai !== 'on' && <Chip>AI dijeda</Chip>}
                     </span>
                   </Link>
                 </li>
@@ -174,7 +182,7 @@ function Thread({ id }: { id: number }) {
             {c ? [`${angka(c.orders_count)} pesanan, ${rp(c.total_spent)}`, c.last_summary && `terakhir ${c.last_summary}`].filter(Boolean).join(', ') : `+${d.chat.phone.replace(/^\+/, '')}, belum ada di data customer`}
           </p>
         </div>
-        {d.chat.started && <Ai chat={d.chat} />}
+        {d.chat.started && <Ai key={d.chat.id} chat={d.chat} />}
       </header>
       {/* column-reverse: selalu mulai dari pesan terbaru, dan posisi baca tidak melompat saat pesan lama dimuat. */}
       <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto bg-(--strip) px-4 py-4 sm:px-5" tabIndex={0} role="log" aria-label="Isi percakapan">
@@ -197,7 +205,7 @@ function Thread({ id }: { id: number }) {
           {reply.isPending && <Bubble m={{ id: 0, by: 'admin', text: reply.variables, error: null, status: null, template: false, at: new Date(reply.submittedAt).toISOString() }} sending />}
         </div>
       </div>
-      <Composer id={id} until={d.reply_until} replied={d.replied} ai={d.chat.ai} busy={reply.isPending} send={(text, failed) => reply.mutate(text, { onError: failed })} />
+      <Composer id={id} until={d.reply_until} replied={d.replied} ai={d.chat.ai_silent ? 'silent' : d.chat.ai} busy={reply.isPending} send={(text, failed) => reply.mutate(text, { onError: failed })} />
     </section>
   )
 }
@@ -232,26 +240,39 @@ const linked = (text: string): ReactNode[] =>
 
 function Ai({ chat }: { chat: ChatRow }) {
   const on = chat.ai === 'on'
+  const [open, setOpen] = useState(false)
   const m = useMutation({
     mutationFn: () => api.put(`/chats/${chat.id}/ai`, { on: !on }),
     onSuccess: () => toast.success(on ? 'AI berhenti di chat ini selama 24 jam. Silakan dibalas.' : 'AI menjawab lagi di chat ini.'),
     onError: (e) => toast.error(e.message),
   })
   return (
-    <div className="flex items-center gap-3">
-      <span className={cx('flex items-center gap-1.5 text-[13px] font-semibold', on ? 'text-(--ok)' : 'text-muted')}>
-        <Bot size={16} />
-        {on ? 'Dijawab AI' : chat.ai === 'muted' ? 'AI diam' : `AI dijeda${chat.paused_until ? ` sampai ${isoDate(chat.paused_until) === today() ? '' : `${tglPendek(isoDate(chat.paused_until))}, `}${jam(chat.paused_until)}` : ''}`}
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <span className={cx('flex items-center gap-1.5 text-[13px] font-semibold', on && !chat.ai_silent ? 'text-(--ok)' : 'text-muted')}>
+        {chat.ai_silent ? <BotOff size={16} /> : <Bot size={16} />}
+        {chat.ai_silent ? 'AI tidak membalas kontak ini' : on ? 'Dijawab AI' : chat.ai === 'muted' ? 'AI diam' : `AI dijeda${chat.paused_until ? ` sampai ${isoDate(chat.paused_until) === today() ? '' : `${tglPendek(isoDate(chat.paused_until))}, `}${jam(chat.paused_until)}` : ''}`}
       </span>
-      <Button small busy={m.isPending} onClick={() => m.mutate()}>
-        {on ? (
-          <>
-            <Hand size={15} /> Ambil alih
-          </>
-        ) : (
-          'Serahkan ke AI'
+      <span className="flex gap-2">
+        {!chat.ai_silent && (
+          <Button small busy={m.isPending} onClick={() => m.mutate()}>
+            {on ? (
+              <>
+                <Hand size={15} /> Ambil alih
+              </>
+            ) : (
+              'Serahkan ke AI'
+            )}
+          </Button>
         )}
-      </Button>
+        <Button small onClick={() => setOpen(true)}>
+          <SlidersHorizontal size={15} /> Aturan AI
+        </Button>
+      </span>
+      {open && (
+        <Suspense>
+          <ContactForm phone={chat.phone} name={chat.name === chat.phone ? '' : chat.name} rule={chat.contact_rule} onClose={() => setOpen(false)} />
+        </Suspense>
+      )}
     </div>
   )
 }

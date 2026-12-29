@@ -528,7 +528,7 @@ async fn chatgercep() -> (ChatGercep, Chats) {
         let m = c["m"].as_array().unwrap();
         let n = |p: &str| m.iter().filter(|x| x["peran"] == p).count();
         let last = m.last().unwrap();
-        json!({"id": c["id"], "telepon": c["telepon"], "nama": c["nama"], "cuplikan": last["teks"], "pengirim_akhir": last["peran"], "jumlah": {"masuk": n("pelanggan"), "ai": n("ai"), "manusia": n("manusia")}, "terakhir_pada": last["waktu"], "bot": c["bot"], "jeda_sampai": c["jeda"]})
+        json!({"id": c["id"], "telepon": c["telepon"], "nama": c["nama"], "cuplikan": last["teks"], "pengirim_akhir": last["peran"], "jumlah": {"masuk": n("pelanggan"), "ai": n("ai"), "manusia": n("manusia")}, "terakhir_pada": last["waktu"], "bot": c["bot"], "jeda_sampai": c["jeda"], "kontak": c["kontak"], "kontak_diam": c["kontak_diam"] == true})
     }
     let find = |db: &Vec<Value>, id: &str| db.iter().position(|c| c["id"] == id).unwrap();
     let list = |State(db): State<Chats>, Query(q): Q| async move {
@@ -568,13 +568,94 @@ async fn chatgercep() -> (ChatGercep, Chats) {
         db[i]["jeda"] = json!(if pause { chrono::Utc::now().timestamp() + b["menit"].as_i64().unwrap() * 60 } else { 0 });
         Json(row(&db[i]))
     };
+    // Kontak: aturan tiap nomor dan sakelar umumnya. Percakapan memuat hasilnya, seperti aslinya.
+    type Kontak = std::sync::Arc<std::sync::Mutex<(bool, std::collections::BTreeMap<String, (String, String)>)>>;
+    let kontak = Kontak::default();
+    let pasang = |k: &(bool, std::collections::BTreeMap<String, (String, String)>), db: &mut Vec<Value>| for c in db.iter_mut() {
+        let ada = c["telepon"].as_str().and_then(|t| k.1.get(t));
+        c["kontak_diam"] = json!(ada.is_some_and(|a| a.1 == "diam" || a.1 == "umum" && k.0));
+        c["kontak"] = ada.map_or(Value::Null, |a| json!({"nama": a.0, "aturan": a.1}));
+    };
+    let (k1, k2, k3, k4) = (kontak.clone(), kontak.clone(), kontak.clone(), kontak);
+    let baca = move |Query(q): Q| async move {
+        let k = k1.lock().unwrap();
+        let n = |a: &str| k.1.values().filter(|v| v.1 == a).count();
+        let (cari, aturan) = (q["cari"].to_lowercase(), q["aturan"].clone());
+        let data: Vec<Value> = k.1.iter().filter(|(t, v)| (v.0.to_lowercase().contains(&cari) || t.contains(&cari)) && (aturan.is_empty() || v.1 == aturan)).map(|(t, v)| json!({"telepon": t, "nama": v.0, "aturan": v.1})).collect();
+        let (from, size): (usize, usize) = (q["mulai"].parse().unwrap(), q["batas"].parse().unwrap());
+        Json(json!({"abaikan_kontak": k.0, "jumlah": {"umum": n("umum"), "balas": n("balas"), "diam": n("diam")}, "berikutnya": (data.len() > from + size).then_some(from + size),
+            "data": data.into_iter().skip(from).take(size).collect::<Vec<_>>(), "saran": if from == 0 && cari.is_empty() { json!([{"telepon": "6285700001111", "nama": null}]) } else { json!([]) }, "hp": {"nomor_id": "2", "label": "clorismen cs"}}))
+    };
+    let simpan = move |State(db): State<Chats>, Json(b): Json<Value>| async move {
+        let mut k = k2.lock().unwrap();
+        for r in b["data"].as_array().unwrap() {
+            let e = k.1.entry(r["telepon"].as_str().unwrap().into()).or_insert((String::new(), "umum".into()));
+            if let Some(n) = r["nama"].as_str().filter(|n| !n.is_empty()) { e.0 = n.into() }
+            if let Some(a) = r["aturan"].as_str() { e.1 = a.into() }
+        }
+        pasang(&k, &mut db.lock().unwrap());
+        Json(json!({"disimpan": b["data"].as_array().unwrap().len(), "dilewati": 0}))
+    };
+    let sakelar = move |State(db): State<Chats>, Json(b): Json<Value>| async move {
+        let mut k = k3.lock().unwrap();
+        k.0 = b["abaikan_kontak"].as_bool().unwrap();
+        pasang(&k, &mut db.lock().unwrap());
+        Json(json!({"abaikan_kontak": k.0}))
+    };
+    let hapus = move |State(db): State<Chats>, Json(b): Json<Value>| async move {
+        let mut k = k4.lock().unwrap();
+        k.1.retain(|t, _| !b["telepon"].as_array().unwrap().contains(&json!(t)));
+        pasang(&k, &mut db.lock().unwrap());
+        Json(json!({"dihapus": 1}))
+    };
     let db = Chats::default();
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
     let r = Router::new().route("/api/v1/nomor/3/percakapan", get(list)).route("/api/v1/nomor/3/percakapan/{id}/pesan", get(messages)).route("/api/v1/nomor/3/percakapan/{id}/balas", post(reply))
-        .route("/api/v1/nomor/3/percakapan/{id}", axum::routing::patch(ai)).route("/api/v1/pesan/{id}", get(state)).with_state(db.clone());
+        .route("/api/v1/nomor/3/percakapan/{id}", axum::routing::patch(ai)).route("/api/v1/pesan/{id}", get(state))
+        .route("/api/v1/nomor/3/kontak", get(baca).put(simpan).patch(sakelar).delete(hapus)).with_state(db.clone());
     tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
     (ChatGercep { base, key: "key-uji".into(), number: "3".into() }, db)
+}
+
+#[sqlx::test]
+async fn aturan_ai_per_kontak(pool: PgPool) {
+    let (chat, db) = chatgercep().await;
+    let u = Uji::new(pool, Config { chat: Some(chat), ..Config::for_test() }).await;
+    let now = chrono::Utc::now().timestamp();
+    let c = |id: &str, phone: &str, name: &str, at: i64| json!({"id": id, "telepon": phone, "nama": name, "bot": "aktif", "jeda": 0, "m": [{"id": format!("{id}0"), "peran": "pelanggan", "teks": "halo", "waktu": now - at}]});
+    *db.lock().unwrap() = vec![c("31", "6281200000001", "ninis wa", 10), c("32", "6285700001111", "kurir", 20), c("33", "6281200000003", "pembeli", 30)];
+    let row = async |i: usize| u.get("/chats").await["rows"][i].clone();
+    let rule = |r: &Value| (r["name"].as_str().unwrap().to_string(), r["contact_rule"].as_str().map(String::from), r["ai_silent"].as_bool().unwrap());
+    assert_eq!(rule(&row(0).await), ("ninis wa".into(), None, false));
+
+    // Dari chat: disimpan dengan nama dan aturannya, langsung terlihat tanpa menunggu pengambilan berikutnya.
+    let put = async |b: Value| u.call("PUT", "/contacts", b).await;
+    let (s, b) = put(json!({"contacts": [{"phone": "0812-0000-0001", "name": "Ninis Admin", "rule": "never"}, {"phone": "0812 0000 0003", "name": "Pak Budi"}, {"phone": "12"}]})).await;
+    assert_eq!((s, b["saved"].as_i64(), b["skipped"].as_i64()), (StatusCode::OK, Some(2), Some(1)));
+    assert_eq!(rule(&row(0).await), ("Ninis Admin".into(), Some("never".into()), true));
+    assert_eq!(rule(&row(2).await), ("Pak Budi".into(), Some("default".into()), false));
+
+    // Sakelar umum hanya mengenai yang ikut aturan umum.
+    assert_eq!(u.call("PUT", "/contacts/switch", json!({"silent": true})).await.0, StatusCode::NO_CONTENT);
+    assert!(row(2).await["ai_silent"].as_bool().unwrap());
+    assert_eq!(rule(&row(1).await), ("kurir".into(), None, false), "yang tidak tersimpan tetap dijawab");
+    put(json!({"contacts": [{"phone": "6281200000003", "rule": "always"}]})).await;
+    assert_eq!(rule(&row(2).await), ("Pak Budi".into(), Some("always".into()), false), "nama lama dipertahankan");
+    crm::chat::sync(&u.st, true).await.unwrap();
+    assert_eq!(rule(&row(0).await).2, true);
+    assert!(!crm::chat::sync(&u.st, true).await.unwrap(), "yang tidak berubah tidak ditulis ulang");
+
+    let p = u.get("/contacts").await;
+    assert_eq!((p["silent"].as_bool(), p["all"].as_i64(), p["never"].as_i64(), p["always"].as_i64(), p["source"].as_str()), (Some(true), Some(2), Some(1), Some(1), Some("clorismen cs")));
+    assert_eq!((p["rows"][0]["name"].as_str(), p["rows"][0]["rule"].as_str(), p["rows"][0]["chat_id"].is_i64()), (Some("Ninis Admin"), Some("never"), true));
+    assert_eq!((p["suggestions"][0]["phone"].as_str(), p["suggestions"][0]["name"].as_str()), (Some("6285700001111"), Some("kurir")));
+    assert_eq!(u.get("/contacts?rule=always&q=budi").await["rows"].as_array().unwrap().len(), 1);
+
+    assert_eq!(u.call("POST", "/contacts/delete", json!({"phones": ["6281200000001"]})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(rule(&row(0).await), ("ninis wa".into(), None, false));
+    assert_eq!(put(json!({"contacts": [{"phone": "0812", "rule": "never"}]})).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_ne!(put(json!({"contacts": [{"phone": "081200000001", "rule": "x"}]})).await.0, StatusCode::OK);
 }
 
 #[sqlx::test]
