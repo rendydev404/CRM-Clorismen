@@ -42,7 +42,7 @@ fn ai(c: &Conversation) -> (&'static str, Option<DateTime<Utc>>) {
     }
 }
 
-type Known = HashMap<String, (i64, i32, DateTime<Utc>, String, Option<DateTime<Utc>>)>;
+type Known = HashMap<String, (Option<i64>, i32, Option<DateTime<Utc>>, String, Option<DateTime<Utc>>)>;
 
 /// Samakan dengan ChatGerCep. `force`: jangan memakai hasil yang baru saja diambil. true = ada yang berubah.
 pub async fn sync(st: &AppState, force: bool) -> Result<bool, Rejected> {
@@ -81,13 +81,13 @@ async fn pull(st: &AppState, c: &ChatGercep) -> anyhow::Result<bool> {
         let page = cg::conversations(&st.http, c, after.as_deref()).await.map_err(PullError)?;
         let rows: Vec<(Conversation, String)> = page.data.into_iter().filter_map(|r| r.telepon.as_deref().and_then(phone::key).map(|k| (r, k))).collect();
         let keys: Vec<String> = rows.iter().map(|r| r.1.clone()).collect();
-        let known: Known = sqlx::query_as::<_, (String, i64, i32, DateTime<Utc>, String, Option<DateTime<Utc>>)>("select phone_key, remote_id, total, last_at, ai, paused_until from chats where phone_key = any($1)")
+        let known: Known = sqlx::query_as::<_, (String, Option<i64>, i32, Option<DateTime<Utc>>, String, Option<DateTime<Utc>>)>("select phone_key, remote_id, total, last_at, ai, paused_until from chats where phone_key = any($1)")
             .bind(keys).fetch_all(&st.db).await?.into_iter().map(|r| (r.0, (r.1, r.2, r.3, r.4, r.5))).collect();
         let before = changed.len();
         for (r, key) in rows {
             let total = r.jumlah.masuk + r.jumlah.ai + r.jumlah.manusia;
             let old = known.get(&key);
-            let news = old.is_none_or(|k| k.0.to_string() != r.id || k.1 != total || Some(k.2) != time(r.terakhir_pada));
+            let news = old.is_none_or(|k| k.0.is_none_or(|id| id.to_string() != r.id) || k.1 != total || k.2 != time(r.terakhir_pada));
             let (state, until) = ai(&r);
             if news || old.is_some_and(|k| k.3 != state || k.4 != until) {
                 changed.push((r, key, news));
@@ -161,6 +161,16 @@ async fn merge_echoes(conn: &mut PgConnection, chat: i64, seen: i64) -> sqlx::Re
     Ok(())
 }
 
+/// Pesan otomatis (`wa_messages`) yang sudah dicoba dikirim, jadi tampil di chat.
+const SHOWN: &str = "sent_at is not null and body <> '' and status <> 'sending'";
+/// Catat pesan otomatis terakhir tiap customer di daftar chat. ChatGerCep tidak mengenal pesan ini, dan percakapannya baru ada di sana setelah customer membalas.
+pub async fn note(db: &sqlx::PgPool, customers: &[i64]) -> sqlx::Result<()> {
+    sqlx::query(sqlx::AssertSqlSafe(format!("insert into chats (phone_key, phone, crm_id, crm_at) select c.phone_key, '62' || c.phone_key, w.id, w.sent_at from customers c
+            left join lateral (select id, sent_at from wa_messages where customer_id = c.id and {SHOWN} order by sent_at desc, id desc limit 1) w on true
+            where c.id = any($1) and (w.id is not null or exists (select 1 from chats h where h.phone_key = c.phone_key))
+        on conflict (phone_key) do update set crm_id = excluded.crm_id, crm_at = excluded.crm_at"))).bind(customers).execute(db).await.map(|_| ())
+}
+
 /// Menyalin begitu ada kabar dari webhook, walau layarnya tidak dibuka. Tanpa kabar, tetap diperiksa sesekali untuk yang terlewat.
 pub async fn worker(st: AppState) {
     if st.cfg.chat.is_none() {
@@ -210,22 +220,26 @@ pub struct ChatRow {
     pub phone: String,
     pub customer_id: Option<i64>,
     pub snippet: String,
-    /// "customer" | "ai" | "admin"
+    /// "customer" | "ai" | "admin" | "crm" (pesan otomatis dari CRM)
     pub last_by: String,
     pub last_at: DateTime<Utc>,
     /// Status pesan terakhir bila dari kita: sent, delivered, read, atau failed. null = tidak diketahui.
     pub last_status: Option<String>,
     pub waiting: bool,
+    /// Percakapannya sudah ada di ChatGerCep. false = baru dikirimi pesan otomatis, belum pernah membalas.
+    pub started: bool,
     /// "on" | "paused" | "muted" (dibisukan penyaring ChatGerCep)
     pub ai: String,
     pub paused_until: Option<DateTime<Utc>>,
 }
 fn columns() -> String {
-    format!("ch.id, coalesce(nullif(c.name, 'Customer'), nullif(ch.name, ''), ch.phone) as name, ch.phone, c.id as customer_id, ch.snippet, ch.last_by, ch.last_at,
-        (select o.status from (select m.id from chat_messages m where m.chat_id = ch.id order by m.id desc limit 1) m join wa_outbox o on o.chat_message_id = m.id where ch.last_by <> 'customer') as last_status, ({WAITING}) is true as waiting,
+    format!("ch.id, coalesce(nullif(c.name, 'Customer'), nullif(ch.name, ''), ch.phone) as name, ch.phone, c.id as customer_id, coalesce(left(regexp_replace(w.body, '\\s+', ' ', 'g'), 120), ch.snippet) as snippet,
+        case when w.id is null then coalesce(ch.last_by, 'crm') else 'crm' end as last_by, coalesce(ch.sort_at, now()) as last_at, ch.remote_id is not null as started,
+        coalesce(w.status, (select o.status from (select m.id from chat_messages m where m.chat_id = ch.id order by m.id desc limit 1) m join wa_outbox o on o.chat_message_id = m.id where ch.last_by <> 'customer')) as last_status, ({WAITING}) is true as waiting,
         case when ch.ai = 'paused' and ch.paused_until <= now() then 'on' else ch.ai end as ai, ch.paused_until")
 }
-const FROM: &str = " from chats ch left join customers c on c.phone_key = ch.phone_key";
+/// `w`: pesan otomatis dari CRM, hanya bila itu yang terakhir di chat ini.
+const FROM: &str = " from chats ch left join customers c on c.phone_key = ch.phone_key left join wa_messages w on w.id = ch.crm_id and (ch.last_at is null or ch.crm_at > ch.last_at)";
 
 #[derive(Debug, Default, Deserialize)]
 pub struct ChatQuery {
@@ -251,7 +265,7 @@ pub struct ChatPage {
 async fn list(_: User, State(st): State<AppState>, Query(q): Query<ChatQuery>) -> ApiResult<Json<ChatPage>> {
     let problem = sync(&st, false).await.err().map(|e| e.text);
     let limit = q.limit.clamp(30, 600);
-    let mut b = QueryBuilder::<Postgres>::new(format!("select {}{FROM} where true", columns()));
+    let mut b = QueryBuilder::<Postgres>::new(format!("select {}{FROM} where ch.sort_at is not null", columns()));
     if q.waiting {
         b.push(" and ").push(WAITING);
     }
@@ -263,7 +277,7 @@ async fn list(_: User, State(st): State<AppState>, Query(q): Query<ChatQuery>) -
         }
         b.push(")");
     }
-    b.push(" order by ch.last_at desc, ch.id desc limit ").push_bind(limit + 1);
+    b.push(" order by ch.sort_at desc, ch.id desc limit ").push_bind(limit + 1);
     let rows = b.build_query_as().fetch_all(&st.db);
     let (mut rows, waiting): (Vec<ChatRow>, i64) = tokio::try_join!(rows, waiting(&st.db))?;
     let more = rows.len() as i64 > limit;
@@ -326,7 +340,7 @@ async fn thread(st: &AppState, id: i64, limit: i64) -> ApiResult<ChatThread> {
         from chat_messages m left join wa_outbox o on o.chat_message_id = m.id where m.chat_id = $1 order by m.id desc limit $2").bind(id).bind(limit + 1).fetch_all(&st.db);
     let at = sqlx::query_scalar::<_, Option<DateTime<Utc>>>("select customer_at from chats where id = $1").bind(id).fetch_one(&st.db);
     let customer = sqlx::query_as::<_, ChatCustomer>("select c.id, c.orders_count, c.total_spent, c.last_order_at, (select summary from orders o where o.customer_id = c.id and not o.cancelled order by o.ordered_at desc, o.id desc limit 1) as last_summary from customers c where c.id = $1").bind(chat.customer_id).fetch_optional(&st.db);
-    let sent = sqlx::query_as::<_, ChatMessage>("select -id as id, 'crm' as by, body as text, case when status = 'failed' then error end as error, status, true as template, sent_at as at from wa_messages where customer_id = $1 and sent_at is not null and body <> '' and status <> 'sending'").bind(chat.customer_id).fetch_all(&st.db);
+    let sent = sqlx::query_as::<_, ChatMessage>(sqlx::AssertSqlSafe(format!("select -id as id, 'crm' as by, body as text, case when status = 'failed' then error end as error, status, true as template, sent_at as at from wa_messages where customer_id = $1 and {SHOWN}"))).bind(chat.customer_id).fetch_all(&st.db);
     let (mut messages, at, customer, sent) = tokio::try_join!(messages, at, customer, sent)?;
     let more = messages.len() as i64 > limit;
     messages.truncate(limit as usize);
@@ -342,7 +356,8 @@ fn client(st: &AppState) -> ApiResult<&ChatGercep> {
     st.cfg.chat.as_ref().ok_or_else(|| AppError::bad("Kunci ChatGerCep belum dipasang di server."))
 }
 async fn remote(st: &AppState, id: i64) -> ApiResult<(i64, Option<DateTime<Utc>>, Option<DateTime<Utc>>)> {
-    Ok(sqlx::query_as("select remote_id, customer_at, paused_until from chats where id = $1").bind(id).fetch_one(&st.db).await?)
+    let (remote, at, paused): (Option<i64>, _, _) = sqlx::query_as("select remote_id, customer_at, paused_until from chats where id = $1").bind(id).fetch_one(&st.db).await?;
+    Ok((remote.ok_or_else(|| AppError::conflict("Customer ini belum pernah membalas, jadi WhatsApp belum menerima balasan biasa."))?, at, paused))
 }
 
 #[derive(Debug, Deserialize, TS)]

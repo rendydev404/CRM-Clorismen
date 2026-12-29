@@ -165,13 +165,14 @@ pub async fn tick(st: &AppState) -> anyhow::Result<bool> {
             stop(&st.db, &e).await?;
         }
     }
+    crate::chat::note(&st.db, &[customer]).await?;
     Ok(true)
 }
 
 /// Pekerjaan latar: mengirim antrean, dan membuang unggahan yang tidak jadi diimpor.
 pub async fn worker(st: AppState) {
     // Sisa "sending" dari server yang mati di tengah pengiriman: tidak diketahui terkirim atau tidak, jadi tidak dikirim ulang otomatis.
-    let stuck = "update wa_messages set status = 'failed', error = 'Server berhenti saat mengirim, jadi tidak pasti terkirim. Cek di WhatsApp sebelum mengirim ulang.' where status = 'sending' and sent_at < now() - interval '2 minutes'";
+    let stuck = "update wa_messages set status = 'failed', error = 'Server berhenti saat mengirim, jadi tidak pasti terkirim. Cek di WhatsApp sebelum mengirim ulang.' where status = 'sending' and sent_at < now() - interval '2 minutes' returning customer_id";
     let (mut cleaned, mut synced) = (None::<std::time::Instant>, None::<std::time::Instant>);
     loop {
         if cleaned.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
@@ -187,8 +188,10 @@ pub async fn worker(st: AppState) {
             }
             synced = Some(std::time::Instant::now());
         }
-        if let Err(e) = sqlx::query(stuck).execute(&st.db).await {
-            tracing::error!("antrean WhatsApp: {e}");
+        match sqlx::query_scalar::<_, i64>(stuck).fetch_all(&st.db).await {
+            Ok(c) if c.is_empty() => {}
+            Ok(c) => if let Err(e) = crate::chat::note(&st.db, &c).await { tracing::error!("antrean WhatsApp: {e}") },
+            Err(e) => tracing::error!("antrean WhatsApp: {e}"),
         }
         match tick(&st).await {
             Ok(true) => st.tell("wa"),
@@ -372,9 +375,11 @@ async fn test(_: Admin, State(st): State<AppState>, Json(input): Json<WaTestInpu
 
 /// Kirim ulang pesan yang gagal, atau antrekan lagi yang dilewati.
 async fn retry(_: User, State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
-    let n = sqlx::query("update wa_messages w set status = 'scheduled', error = null, external_id = null, send_at = now(), sent_at = null, attempts = 0, round = round + 1 from customers c where w.id = $1 and c.id = w.customer_id and not c.opted_out and w.status in ('failed', 'skipped')")
-        .bind(id).execute(&st.db).await?.rows_affected();
-    if n == 0 { Err(AppError::conflict("Pesan ini tidak bisa dikirim ulang.")) } else { Ok(StatusCode::NO_CONTENT) }
+    let customer: Option<i64> = sqlx::query_scalar("update wa_messages w set status = 'scheduled', error = null, external_id = null, send_at = now(), sent_at = null, attempts = 0, round = round + 1 from customers c where w.id = $1 and c.id = w.customer_id and not c.opted_out and w.status in ('failed', 'skipped') returning w.customer_id")
+        .bind(id).fetch_optional(&st.db).await?;
+    let customer = customer.ok_or_else(|| AppError::conflict("Pesan ini tidak bisa dikirim ulang."))?;
+    crate::chat::note(&st.db, &[customer]).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 async fn cancel(_: User, State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
     let n = sqlx::query("update wa_messages set status = 'skipped', error = 'Dibatalkan dari CRM.' where id = $1 and status = 'scheduled'").bind(id).execute(&st.db).await?.rows_affected();

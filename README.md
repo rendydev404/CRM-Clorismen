@@ -29,7 +29,7 @@ Mengubah tampilan: biarkan server menyala, lalu `pnpm dev` di folder `web` dan b
 
 ## Layar Chat
 
-Percakapan nomor resmi disalin dari mesin ChatGerCep Clorismen, dan balasan admin dikirim lewat mesin itu supaya AI-nya berhenti dulu di chat tersebut. Isi `CHATGERCEP_*` di `.env`. Untuk mencobanya dengan percakapan fiktif: `node tools/chat-tiruan.mjs`.
+Percakapan nomor resmi disalin dari mesin ChatGerCep Clorismen, dan balasan admin dikirim lewat mesin itu supaya AI-nya berhenti dulu di chat tersebut. Pesan otomatis dari CRM ikut tampil, juga untuk customer yang belum pernah membalas. Isi `CHATGERCEP_*` di `.env`. Untuk mencobanya dengan percakapan fiktif: `node tools/chat-tiruan.mjs`.
 
 ## Server produksi
 

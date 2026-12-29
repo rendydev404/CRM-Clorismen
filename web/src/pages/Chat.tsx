@@ -17,7 +17,7 @@ import { Search } from '@/ui/Search'
 
 /** Pesan baru dikabari server saat itu juga. Bertanya berkala hanya cadangan, dan baru sering bila sambungannya putus. */
 const useEvery = () => (useLive() ? 60_000 : 5_000)
-const WHO: Record<string, string> = { ai: 'AI', admin: 'Admin' }
+const WHO: Record<string, string> = { ai: 'AI', admin: 'Admin', crm: 'Pesan otomatis' }
 const LABEL: Record<string, string> = { ai: 'AI ChatGerCep', admin: 'Admin', crm: 'Pesan otomatis dari CRM' }
 
 export default function Chat() {
@@ -66,7 +66,7 @@ export default function Chat() {
             ) : s.waiting ? (
               <Empty title="Semua sudah dibalas">Chat yang belum dijawab AI maupun admin muncul di sini.</Empty>
             ) : (
-              <Empty title="Belum ada chat">Chat muncul setelah customer membalas di nomor resmi.</Empty>
+              <Empty title="Belum ada chat">Pesan otomatis yang terkirim dan balasan customer muncul di sini.</Empty>
             )
           ) : (
             <ul>
@@ -174,7 +174,7 @@ function Thread({ id }: { id: number }) {
             {c ? [`${angka(c.orders_count)} pesanan, ${rp(c.total_spent)}`, c.last_summary && `terakhir ${c.last_summary}`].filter(Boolean).join(', ') : `+${d.chat.phone.replace(/^\+/, '')}, belum ada di data customer`}
           </p>
         </div>
-        <Ai chat={d.chat} />
+        {d.chat.started && <Ai chat={d.chat} />}
       </header>
       {/* column-reverse: selalu mulai dari pesan terbaru, dan posisi baca tidak melompat saat pesan lama dimuat. */}
       <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto bg-(--strip) px-4 py-4 sm:px-5" tabIndex={0} role="log" aria-label="Isi percakapan">

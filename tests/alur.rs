@@ -647,6 +647,55 @@ async fn chat_disalin_dibalas_dan_ai_dijeda(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn pesan_otomatis_tampil_di_chat(pool: PgPool) {
+    let (wa, _) = sendwia().await;
+    let (chat, remote) = chatgercep().await;
+    let u = Uji::new(pool, Config { wa: Some(wa), chat: Some(chat), ..Config::for_test() }).await;
+    let now = chrono::Utc::now().timestamp();
+    // Satu sudah pernah chat dan menunggu dibalas, Dua belum pernah, Tiga nomornya ditolak.
+    *remote.lock().unwrap() = vec![json!({"id": "21", "telepon": "6281200000001", "nama": "satu wa", "bot": "aktif", "jeda": 0, "m": [{"id": "1", "peran": "pelanggan", "teks": "halo?", "waktu": now - 600}]})];
+    u.import("a.csv", &yesterday("Satu,081200000001\nDua,081200000002\nTiga,081200000131\n"), true).await;
+    crm::chat::sync(&u.st, true).await.unwrap();
+    assert_eq!(u.get("/chats").await["rows"].as_array().unwrap().len(), 1, "yang masih mengantre belum tampil");
+    u.settings(json!({})).await;
+    assert!(u.tick().await && u.tick().await && u.tick().await);
+
+    let row = async |name: &str| u.get("/chats").await["rows"].as_array().unwrap().iter().find(|r| r["name"] == name).cloned().unwrap_or_default();
+    let brief = |r: &Value| (r["last_by"].as_str().unwrap().to_string(), r["last_status"].as_str().unwrap_or("-").to_string(), r["started"].as_bool().unwrap(), r["waiting"].as_bool().unwrap());
+    let (satu, dua, tiga) = (row("Satu").await, row("Dua").await, row("Tiga").await);
+    assert_eq!(brief(&satu), ("crm".into(), "sent".into(), true, true), "pesan otomatis tidak dianggap balasan");
+    assert_eq!(brief(&dua), ("crm".into(), "sent".into(), false, false));
+    assert_eq!(brief(&tiga), ("crm".into(), "failed".into(), false, false));
+    assert_eq!((dua["snippet"].as_str(), dua["phone"].as_str()), (Some("Halo Dua, terima kasih sudah beli produk Clorismen di Shopee."), Some("6281200000002")));
+    assert_eq!(u.get("/chats?waiting=true").await["rows"].as_array().unwrap().len(), 1);
+    // Isinya terbaca, tetapi belum bisa dibalas.
+    let id = dua["id"].as_i64().unwrap();
+    let t = u.get(&format!("/chats/{id}")).await;
+    assert_eq!((t["messages"].as_array().unwrap().len(), t["messages"][0]["by"].as_str(), t["replied"].as_bool()), (1, Some("crm"), Some(false)));
+    assert_eq!(u.call("POST", &format!("/chats/{id}/reply"), json!({"text": "halo"})).await.0, StatusCode::CONFLICT);
+    assert_eq!(u.call("PUT", &format!("/chats/{id}/ai"), json!({"on": false})).await.0, StatusCode::CONFLICT);
+    assert_eq!(u.get(&format!("/customers/{}", dua["customer_id"])).await["profile"]["chat_id"], id);
+
+    // Dikirim ulang: selama mengantre tidak tampil, lalu muncul lagi.
+    let failed = u.count("select id from wa_messages where status = 'failed'").await;
+    assert_eq!(u.call("POST", &format!("/wa/{failed}/retry"), json!({})).await.0, StatusCode::NO_CONTENT);
+    assert!(row("Tiga").await.is_null());
+    assert!(u.tick().await);
+    assert_eq!(brief(&row("Tiga").await).1, "failed");
+
+    // Dua membalas: percakapannya menyatu dengan pesan otomatis tadi, tidak menjadi dua baris.
+    let m = json!([{"id": "2", "peran": "pelanggan", "teks": "mau pesan lagi", "waktu": now + 5}]);
+    remote.lock().unwrap().push(json!({"id": "22", "telepon": "6281200000002", "nama": "dua wa", "bot": "aktif", "jeda": 0, "m": m}));
+    crm::chat::sync(&u.st, true).await.unwrap();
+    let dua = row("Dua").await;
+    assert_eq!((dua["id"].as_i64(), dua["started"].as_bool(), dua["last_by"].as_str(), dua["snippet"].as_str()), (Some(id), Some(true), Some("customer"), Some("mau pesan lagi")));
+    let by: Vec<String> = u.get(&format!("/chats/{id}")).await["messages"].as_array().unwrap().iter().map(|m| m["by"].as_str().unwrap().to_string()).collect();
+    assert_eq!(by, ["crm", "customer"]);
+    assert_eq!(u.count("select count(*) from chats").await, 3);
+    assert!(!crm::chat::sync(&u.st, true).await.unwrap(), "yang tidak berubah tidak diambil ulang");
+}
+
+#[sqlx::test]
 async fn chat_tanpa_chatgercep_tetap_terbaca(pool: PgPool) {
     let u = Uji::new(pool.clone(), Config::for_test()).await;
     let p = u.get("/chats").await;

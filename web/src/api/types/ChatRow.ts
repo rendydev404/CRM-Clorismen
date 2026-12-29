@@ -6,13 +6,17 @@ export type ChatRow = { id: number,
  */
 name: string, phone: string, customer_id: number | null, snippet: string, 
 /**
- * "customer" | "ai" | "admin"
+ * "customer" | "ai" | "admin" | "crm" (pesan otomatis dari CRM)
  */
 last_by: string, last_at: string, 
 /**
  * Status pesan terakhir bila dari kita: sent, delivered, read, atau failed. null = tidak diketahui.
  */
 last_status: string | null, waiting: boolean, 
+/**
+ * Percakapannya sudah ada di ChatGerCep. false = baru dikirimi pesan otomatis, belum pernah membalas.
+ */
+started: boolean, 
 /**
  * "on" | "paused" | "muted" (dibisukan penyaring ChatGerCep)
  */
