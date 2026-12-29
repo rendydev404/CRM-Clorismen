@@ -802,6 +802,10 @@ async fn sistem_memilih_pesan_dari_keadaan_pesanan(pool: PgPool) {
         (13, 'ajakan_beli_lagi_clorismen_v2', 'id', 'MARKETING', 'Halo {{1}}, sudah sebulan ya.', '', 'APPROVED', '[\"nama\"]'),
         (14, 'ajakan_beli_lagi_clorismen', 'id', 'MARKETING', 'Halo {{1}}, sudah sebulan ya.', 'Balas STOP untuk berhenti', 'APPROVED', '[\"nama\"]'),
         (15, 'terima_kasih_pembeli_clorismen', 'id', 'UTILITY', 'Halo {{1}}, makasih sudah beli {{2}} ya.', '', 'APPROVED', '[\"nama\",\"produk\"]')").execute(db).await.unwrap();
+    // Template yang sudah tersimpan ikut beralih dari nomor pesanan ke nama produk.
+    sqlx::raw_sql(include_str!("../migrations/0013_nama_produk_di_pesan.sql")).execute(db).await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, serde_json::Value>("select jsonb_agg(params order by sendwia_id) from wa_templates where sendwia_id < 14").fetch_one(db).await.unwrap(),
+        json!([["nama", "produk", "total"], ["nama", "produk", "kurir", "resi"], ["nama"]]));
     crm::rules::assign(db).await.unwrap();
     let rules = u.get("/wa").await["rules"].clone();
     assert_eq!(rules.as_array().unwrap().iter().map(|r| (r["kind"].as_str().unwrap(), r["template"]["name"].as_str().unwrap())).collect::<Vec<_>>(), [
@@ -823,7 +827,11 @@ async fn sistem_memilih_pesan_dari_keadaan_pesanan(pool: PgPool) {
         erp_order(11, "6281200000011", "unpaid", 1),
         erp_order(12, "6281200000012", "completed", 60 * day),
     ];
-    let items = vec![crm::erp::ErpItem { order_id: 3, name: "SC Serum".into(), sku: "S".into(), qty: 2 }];
+    let items = vec![
+        crm::erp::ErpItem { order_id: 2, name: "[PROMO] Clorismen Power Face Wash - Sabun Cuci Muka Pria – 2 Pcs".into(), sku: "F".into(), qty: 1 },
+        crm::erp::ErpItem { order_id: 2, name: "Brightening serum".into(), sku: "B".into(), qty: 1 },
+        crm::erp::ErpItem { order_id: 3, name: "SC Serum".into(), sku: "S".into(), qty: 2 },
+    ];
     let save = async |rows: &[crm::erp::ErpOrder], items: Vec<crm::erp::ErpItem>| { let mut tx = db.begin().await.unwrap(); crm::erp::store(&mut tx, rows, items).await.unwrap(); tx.commit().await.unwrap(); };
     save(&rows, items.clone()).await;
     let queue = async || sqlx::query_as::<_, (String, String)>("select c.name, w.kind from wa_messages w join customers c on c.id = w.customer_id where w.status = 'scheduled' order by c.phone_key").fetch_all(db).await.unwrap().into_iter().map(|r| format!("{} {}", r.0, r.1)).collect::<Vec<_>>();
@@ -832,7 +840,7 @@ async fn sistem_memilih_pesan_dari_keadaan_pesanan(pool: PgPool) {
     assert!(crm::rules::plan(&u.st).await.unwrap().is_empty(), "tidak dipilih dua kali");
     // Belum dibayar tidak dihitung sebagai belanja, dan membaca ulang data yang sama tidak mengubah apa pun.
     save(&rows, items).await;
-    assert_eq!((u.count("select count(*) from customers").await, u.count("select sum(orders_count)::bigint from customers").await, u.count("select count(*) from order_items").await), (10, 7, 1));
+    assert_eq!((u.count("select count(*) from customers").await, u.count("select sum(orders_count)::bigint from customers").await, u.count("select count(*) from order_items").await), (10, 7, 3));
 
     // Orang 1 membayar: pengingatnya batal, gantinya ucapan terima kasih. Orang 4 baru saja mengobrol: tidak diganggu ajakan.
     save(&[erp_order(1, "6281200000001", "paid", 3)], vec![]).await;
@@ -863,8 +871,8 @@ async fn sistem_memilih_pesan_dari_keadaan_pesanan(pool: PgPool) {
     assert_eq!(u.switch(true).await, StatusCode::OK);
     while u.tick().await {}
     let texts: Vec<(i64, Vec<String>)> = seen.lock().unwrap().iter().map(|b| (b["template_id"].as_i64().unwrap(), b["components"][0]["parameters"].as_array().unwrap().iter().map(|p| p["text"].as_str().unwrap().to_string()).collect())).collect();
-    assert_eq!(texts[0], (12, vec!["Orang".into(), "CRM-2".into(), "J&T Express".into(), "JX123".into()]));
-    assert!(texts.contains(&(15, vec!["Orang".into(), "SC Serum x2".into()])) && texts.contains(&(14, vec!["Orang".into()])));
+    assert_eq!(texts[0], (12, vec!["Orang".into(), "Power Face Wash dan Brightening Serum".into(), "J&T Express".into(), "JX123".into()]));
+    assert!(texts.contains(&(15, vec!["Orang".into(), "SC Serum".into()])) && texts.contains(&(14, vec!["Orang".into()])));
     assert_eq!(texts.len(), 5);
     // Orang 3 dikirim resinya di hari yang sama: ditahan sampai besok, lalu dikirim sekali saja.
     save(&[crm::erp::ErpOrder { tracking: "JX3".into(), ..erp_order(3, "6281200000003", "shipped", 2 * day) }], vec![]).await;

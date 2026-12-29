@@ -51,7 +51,7 @@ struct Buyer {
     channel: String,
     city: String,
     order_no: Option<String>,
-    summary: Option<String>,
+    items: Vec<String>,
     total: Option<i64>,
     courier: Option<String>,
     tracking: Option<String>,
@@ -71,6 +71,60 @@ fn rupiah(n: i64) -> String {
 fn courier_name(v: &str) -> String {
     if v.to_uppercase().starts_with("JNT") { "J&T Express".into() } else { v.to_string() }
 }
+/// Judul toko online diringkas jadi nama barangnya: "[NEW] Clorismen SC Serum - Serum untuk … – 1 PCS" menjadi "SC Serum".
+/// None bila isinya hanya kode gudang ("MCT.TB"), yang tidak dikenal pembeli.
+fn short_name(title: &str) -> Option<String> {
+    let mut t = title.split_whitespace().collect::<Vec<_>>().join(" ").replace(['–', '—', '|'], "-");
+    while let Some((_, rest)) = t.strip_prefix('[').and_then(|r| r.split_once(']')) {
+        t = rest.trim().to_string();
+    }
+    let parts: Vec<&str> = t.split(" - ").map(str::trim).filter(|p| !p.is_empty()).collect();
+    let name = parts.iter().find(|p| p.starts_with("Clorismen ")).or(parts.first())?;
+    // Mereknya sudah disebut di kalimat template.
+    let name = name.strip_prefix("Clorismen x ").or_else(|| name.strip_prefix("Clorismen ")).unwrap_or(name);
+    let name = name.strip_suffix(" Clorismen").unwrap_or(name);
+    if name == "Clorismen" || !name.contains(' ') && name.contains('.') && !name.chars().any(char::is_lowercase) {
+        return None;
+    }
+    let mut out = String::new();
+    for w in name.split(' ') {
+        if !out.is_empty() && out.chars().count() + w.chars().count() >= 60 {
+            break;
+        }
+        // Di ERP tertulis "Sc serum".
+        let mut c = if w == "Sc" { "SC" } else { w }.chars();
+        out.extend((!out.is_empty()).then_some(' '));
+        out.extend(c.next().into_iter().flat_map(char::to_uppercase));
+        out.push_str(c.as_str());
+    }
+    Some(out)
+}
+/// "Face Wash", "Face Wash dan SC Serum", atau "Face Wash, SC Serum, dan 2 produk lainnya".
+fn products(titles: &[String]) -> String {
+    let (mut names, mut codes) = (Vec::<String>::new(), 0);
+    for t in titles {
+        match short_name(t) {
+            Some(n) if names.iter().any(|x| x.eq_ignore_ascii_case(&n)) => {}
+            Some(n) => names.push(n),
+            None => codes += 1,
+        }
+    }
+    if names.is_empty() {
+        return "produk Clorismen".into();
+    }
+    if names.len() + codes > 3 || codes > 0 {
+        let shown = names.len().min(2);
+        let rest = names.len() + codes - shown;
+        names.truncate(shown);
+        names.extend((rest > 0).then(|| format!("{rest} produk lainnya")));
+    }
+    match names.as_slice() {
+        [one] => one.clone(),
+        [a, b] => format!("{a} dan {b}"),
+        [most @ .., last] => format!("{}, dan {last}", most.join(", ")),
+        [] => String::new(),
+    }
+}
 fn vars(params: &[String], b: &Buyer) -> Vec<String> {
     let anon = b.name.is_empty() || b.name == "Customer";
     params.iter().map(|p| {
@@ -78,7 +132,7 @@ fn vars(params: &[String], b: &Buyer) -> Vec<String> {
             "nama" => if anon { "Kak".into() } else { b.name.split_whitespace().next().unwrap_or("Kak").to_string() },
             "nama_lengkap" => if anon { "Kak".into() } else { b.name.clone() },
             "toko" => channel::public_name(&b.channel).to_string(),
-            "produk" => b.summary.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "produk Clorismen".into()),
+            "produk" => products(&b.items),
             "no_pesanan" => b.order_no.clone().filter(|n| !n.starts_with("AUTO-")).unwrap_or_else(|| "-".into()),
             "total" => b.total.filter(|t| *t > 0).map(rupiah).unwrap_or_default(),
             "kota" => b.city.clone(),
@@ -133,7 +187,7 @@ pub async fn tick(st: &AppState) -> anyhow::Result<bool> {
     let Some((id, customer, order, attempts, round, kind)) = next else { return Ok(false) };
     let template = ready.iter().find(|r| r.0 == kind).map(|r| &r.1).ok_or_else(|| anyhow::anyhow!("jenis pesan {kind} tidak dikenal"))?;
 
-    let buyer: Buyer = sqlx::query_as("select c.name, c.phone, coalesce(o.channel, c.channel) as channel, c.city, o.order_no, o.summary, o.total, o.courier, o.tracking from customers c left join orders o on o.id = $2 where c.id = $1").bind(customer).bind(order).fetch_one(&st.db).await?;
+    let buyer: Buyer = sqlx::query_as("select c.name, c.phone, coalesce(o.channel, c.channel) as channel, c.city, o.order_no, array(select i.name from order_items i where i.order_id = o.id order by i.id) as items, o.total, o.courier, o.tracking from customers c left join orders o on o.id = $2 where c.id = $1").bind(customer).bind(order).fetch_one(&st.db).await?;
     let v = vars(&template.params, &buyer);
     let result = match phone::whatsapp(&buyer.phone) {
         Some(to) => {
@@ -366,7 +420,7 @@ async fn test(_: Admin, State(st): State<AppState>, Json(input): Json<WaTestInpu
         return Err(AppError::bad(p));
     }
     let to = phone::whatsapp(&input.phone).ok_or_else(|| AppError::field("phone", "Nomor WhatsApp belum benar."))?;
-    let b = Buyer { name: "Budi Santoso".into(), phone: String::new(), channel: "shopee".into(), city: "Bandung".into(), order_no: Some("CONTOH123".into()), summary: Some("Brightening Serum".into()), total: Some(149_000), courier: Some("JNT REG".into()), tracking: Some("JX0123456789".into()) };
+    let b = Buyer { name: "Budi Santoso".into(), phone: String::new(), channel: "shopee".into(), city: "Bandung".into(), order_no: Some("CONTOH123".into()), items: vec!["Brightening Serum".into()], total: Some(149_000), courier: Some("JNT REG".into()), tracking: Some("JX0123456789".into()) };
     match sendwia::send(&st.http, sw, t.sendwia_id, &to, &vars(&t.params, &b), &format!("crm-tes-{}", uuid::Uuid::new_v4())).await {
         Sent::Ok(_) => Ok(StatusCode::NO_CONTENT),
         Sent::Failed { text: e, .. } | Sent::Later(e) | Sent::Stop(e) => Err(AppError::Bad(e)),
@@ -463,8 +517,30 @@ mod tests {
     use super::*;
     #[test]
     fn isi_template_selalu_layak_kirim() {
-        let b = Buyer { name: "Customer".into(), phone: String::new(), channel: "tiktok".into(), city: String::new(), order_no: Some("AUTO-ab12".into()), summary: Some("Serum\n  x2".into()), total: None, courier: Some("JNT COD".into()), tracking: Some("JX1".into()) };
-        assert_eq!(vars(&crate::templates::FIELDS.map(|f| f.0.to_string()), &b), ["Kak", "Kak", "TikTok Shop", "Serum x2", "-", "-", "-", "J&T Express", "JX1", "https://cekresi.com/?noresi=JX1"]);
+        let b = Buyer { name: "Customer".into(), phone: String::new(), channel: "tiktok".into(), city: String::new(), order_no: Some("AUTO-ab12".into()), items: vec!["Serum\n  Pria".into()], total: None, courier: Some("JNT COD".into()), tracking: Some("JX1".into()) };
+        assert_eq!(vars(&crate::templates::FIELDS.map(|f| f.0.to_string()), &b), ["Kak", "Kak", "TikTok Shop", "Serum Pria", "-", "-", "-", "J&T Express", "JX1", "https://cekresi.com/?noresi=JX1"]);
         assert_eq!([0, 950, 149_000, 1_250_000].map(rupiah), ["Rp 0", "Rp 950", "Rp 149.000", "Rp 1.250.000"]);
+    }
+    #[test]
+    fn judul_toko_diringkas() {
+        for (title, want) in [
+            ("[PARIS PERNANDES APPROVED] Clorismen 3 IN One Cleansing Power Face Wash - Sabun Cuci Muka Pria – 2 Pcs", Some("3 IN One Cleansing Power Face Wash")),
+            ("[ NEW PRODUCT ] Clorismen Hair Boost Tonic  – Menguatkan Akar Rambut | Anti Rontok – 1 PCS", Some("Hair Boost Tonic")),
+            ("[SPESIAL LAUNCHING] Paket Skincare Pria | Clorismen Bright Skin Booster | Face Wash + Serum", Some("Bright Skin Booster")),
+            ("Clorismen x Dochi Sadega Action Power Body Wash - Segar", Some("Dochi Sadega Action Power Body Wash")),
+            ("Clorismen Clean Skin Series + E-Book", Some("Clean Skin Series + E-Book")),
+            ("Brightening serum", Some("Brightening Serum")), ("Sc serum", Some("SC Serum")), ("Tas Clorismen", Some("Tas")), ("Serum", Some("Serum")),
+            ("MCT.TB", None), ("CCS.N", None), ("Clorismen", None), ("[PROMO]", None), ("", None),
+        ] {
+            assert_eq!(short_name(title).as_deref(), want, "{title}");
+        }
+        assert!(short_name(&"Serum Pria ".repeat(30)).is_some_and(|n| n.len() <= 60 && n.ends_with(char::is_alphabetic)));
+        let list = |t: &[&str]| products(&t.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(list(&["Face Wash"]), "Face Wash");
+        assert_eq!(list(&["Face Wash", "Clorismen SC Serum - Untuk Pria", "face wash"]), "Face Wash dan SC Serum");
+        assert_eq!(list(&["Face Wash", "Serum", "Tonic"]), "Face Wash, Serum, dan Tonic");
+        assert_eq!(list(&["Face Wash", "Serum", "Tonic", "Soap"]), "Face Wash, Serum, dan 2 produk lainnya");
+        assert_eq!(list(&["Face Wash", "MCT.TB"]), "Face Wash dan 1 produk lainnya");
+        assert_eq!([list(&[]), list(&["MCT.TB"])], ["produk Clorismen", "produk Clorismen"]);
     }
 }
