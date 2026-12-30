@@ -20,6 +20,8 @@ services:
       CHATGERCEP_NOMOR: ${CHATGERCEP_NOMOR:-}
       ERP_DATABASE_URL: ${ERP_DATABASE_URL:-}
       ERP_WEBHOOK_SECRET: ${ERP_WEBHOOK_SECRET:-}
+    # Foto, video, dan dokumen dari chat. SendWia menghapusnya setelah 30 hari, jadi ini satu-satunya salinan.
+    volumes: ["media:/media"]
     networks: [dalam, coolify]
     mem_limit: 512m
     logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
@@ -54,4 +56,5 @@ networks:
   dalam:
   coolify: { external: true }
 volumes:
+  media:
   data:

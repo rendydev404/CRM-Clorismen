@@ -10,6 +10,7 @@ pub mod error;
 pub mod home;
 pub mod imports;
 pub mod live;
+pub mod media;
 pub mod outbox;
 pub mod period;
 pub mod phone;
@@ -45,6 +46,8 @@ pub fn app(st: AppState) -> Router {
     Router::new()
         .nest("/api", api)
         .route("/healthz", get(health))
+        // Di luar /api: berkasnya tidak dimampatkan ulang, boleh disimpan browser, dan boleh lama.
+        .route("/media/{id}", get(media::serve))
         .fallback(web::serve)
         .layer(set(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(set(header::X_FRAME_OPTIONS, "DENY"))

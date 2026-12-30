@@ -1042,3 +1042,104 @@ async fn kabar_erp_harus_bertanda_tangan(pool: PgPool) {
     assert_eq!(send(r#"{"type":"orders.deleted"}"#, "rahasia-erp", 0).await, StatusCode::NO_CONTENT);
     assert!(woken().await && deleted());
 }
+
+/// Media chat dari awal sampai tampil: yang lama dikejar sekali saat server menyala, yang baru lewat webhook, tanpa bertanya berkala.
+#[sqlx::test]
+async fn media_di_chat(pool: PgPool) {
+    let now = chrono::Utc::now().timestamp();
+    let iso = |t: i64| chrono::DateTime::from_timestamp(t, 0).unwrap().to_rfc3339();
+    // PNG 3x2 piksel, dan "video" yang isinya angka urut supaya potongannya bisa diperiksa.
+    let png: Vec<u8> = hex::decode("89504e470d0a1a0a0000000d49484452000000030000000208020000001216f14d").unwrap();
+    let video: Vec<u8> = (0..=255).cycle().take(5000).collect();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let row = |id: &str, who: &str, phone: &str, kind: &str, text: &str, file: &str, at: i64| json!({"message_id": id, who: phone, "account_id": "acc_1", "type": kind, "text": text, "media_url": if file.is_empty() { Value::Null } else { json!(format!("{base}/file/{file}")) }, "received_at": iso(at), "created_at": iso(at)});
+    let inbound = json!({"data": [row("in1", "from", "6281200000001", "text", "halo", "", now - 900), row("in2", "from", "6281200000001", "image", "[Image]", "a.png", now - 800), {"message_id": "lain", "from": "6281200000001", "account_id": "acc_lain", "type": "image", "text": "", "media_url": format!("{base}/file/a.png"), "received_at": iso(now - 800)}], "has_more": false, "next_cursor": null});
+    let outbound = Arc::new(Mutex::new(json!({"data": [row("out1", "to", "6281200000001", "video", "", "b.mp4", now - 700), row("out2", "to", "6281200000001", "image", "ini resinya  kak", "a.png", now - 600), row("out3", "to", "6281200000001", "image", "", "hilang.png", now - 500)], "has_more": false, "next_cursor": null})));
+    let (sent, log, files) = (outbound.clone(), asked.clone(), (png.clone(), video.clone()));
+    let r = Router::new().fallback(move |uri: axum::http::Uri| {
+        let (log, inbound, outbound, files) = (log.clone(), inbound.clone(), sent.lock().unwrap().clone(), files.clone());
+        async move {
+            let path = uri.path().to_string();
+            if !path.starts_with("/file/") {
+                log.lock().unwrap().push(uri.to_string());
+            }
+            match path.as_str() {
+                "/api/v2/messages/inbound" => Json(inbound).into_response(),
+                "/api/v2/messages" if uri.query().unwrap_or_default().contains("source=chat") => Json(outbound).into_response(),
+                "/file/a.png" => ([(header::CONTENT_TYPE, "image/png")], files.0).into_response(),
+                "/file/b.mp4" => ([(header::CONTENT_TYPE, "video/mp4")], files.1).into_response(),
+                "/file/c.html" => ([(header::CONTENT_TYPE, "text/html")], "<script>1</script>").into_response(),
+                _ => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+    });
+    tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
+    let (chat, db) = chatgercep().await;
+    let m = |id: &str, who: &str, text: &str, at: i64| json!({"id": id, "peran": who, "teks": text, "waktu": at});
+    db.lock().unwrap().push(json!({"id": "41", "telepon": "6281200000001", "nama": "Budi", "bot": "aktif", "jeda": 0, "m": [m("1", "pelanggan", "halo", now - 900), m("2", "pelanggan", "[Foto]", now - 800), m("3", "manusia", "[Lampiran media]", now - 698), m("4", "manusia", "ini resinya kak", now - 597), m("5", "manusia", "[Lampiran media]", now - 495)]}));
+    let u = Uji::new(pool, Config { chat: Some(chat), wa: Some(SendWia { base: base.clone(), key: "k".into(), account: "acc_1".into(), live: true }), ..Config::for_test() }).await;
+    crm::chat::sync(&u.st, true).await.unwrap();
+    let id = u.get("/chats").await["rows"][0]["id"].as_i64().unwrap();
+    let shown = async || u.get(&format!("/chats/{id}")).await["messages"].as_array().unwrap().iter().map(|m| (m["text"].as_str().unwrap().to_string(), m["media"]["kind"].as_str().unwrap_or("-").to_string(), m["media"]["state"].as_str().unwrap_or("-").to_string())).collect::<Vec<_>>();
+    let row = |t: &str, k: &str, s: &str| (t.to_string(), k.to_string(), s.to_string());
+    assert_eq!(shown().await[1], row("", "image", "loading"), "belum ada berkasnya: ditandai, bukan tulisan [Foto]");
+
+    let job = tokio::spawn(crm::media::worker(u.st.clone()));
+    let until = async |want: Vec<(String, String, String)>| { for _ in 0..80 { if shown().await == want { return } tokio::time::sleep(std::time::Duration::from_millis(100)).await } assert_eq!(shown().await, want) };
+    let mut want = vec![row("halo", "-", "-"), row("", "image", "ready"), row("", "video", "ready"), row("ini resinya kak", "image", "ready"), row("", "image", "gone")];
+    until(want.clone()).await;
+    assert_eq!(u.count("select count(*) from chat_media").await, 4, "nomor SendWia lain tidak ikut");
+    assert_eq!(u.get("/chats").await["rows"][0]["snippet"], "Foto");
+    let polled = asked.lock().unwrap().iter().filter(|p| p.contains("inbound") || p.contains("source=chat")).count();
+    assert_eq!(polled, 2);
+
+    // Yang baru datang lewat webhook. Kabarnya bisa mendahului catatan ChatGerCep.
+    let hook = json!({"message_id": "in9", "from": "6281200000001", "type": "document", "text": "", "media_url": format!("{base}/file/c.html"), "media_mime": "text/html", "received_at": iso(now)});
+    assert_eq!(u.hook("message.received", hook.clone(), "rahasia-uji").await, StatusCode::OK);
+    assert_eq!(u.hook("message.received", hook, "rahasia-uji").await, StatusCode::OK);
+    db.lock().unwrap()[0]["m"].as_array_mut().unwrap().push(m("6", "pelanggan", "[Dokumen]", now));
+    crm::chat::sync(&u.st, true).await.unwrap();
+    want.push(row("", "document", "ready"));
+    until(want.clone()).await;
+    assert_eq!(asked.lock().unwrap().iter().filter(|p| p.contains("inbound") || p.contains("source=chat")).count(), polled, "tidak bertanya lagi ke SendWia");
+    u.hook("message.received", json!({"message_id": "x", "from": "6281200000001", "type": "image", "text": "", "media_url": "https://jahat.test/a.png"}), "rahasia-uji").await;
+    assert_eq!(u.count("select count(*) from chat_media").await, 5, "alamat di luar SendWia ditolak");
+
+    // Kiriman admin dari HP: webhooknya tanpa alamat berkas, dan berkasnya baru ada di daftar pesan belakangan.
+    let phone = json!({"message_id": "out9", "to": "6281200000001", "type": "image", "text": null, "source": "phone", "account_id": "acc_1", "sent_at": iso(now)});
+    u.hook("message.sent_from_phone", phone.clone(), "rahasia-uji").await;
+    db.lock().unwrap()[0]["m"].as_array_mut().unwrap().push(m("7", "manusia", "[Lampiran media]", now + 1));
+    crm::chat::sync(&u.st, true).await.unwrap();
+    want.push(row("", "image", "loading"));
+    until(want.clone()).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    outbound.lock().unwrap()["data"].as_array_mut().unwrap().insert(0, json!({"message_id": "out9", "to": "6281200000001", "account_id": "acc_1", "type": "image", "text": "[Image]", "media_url": format!("{base}/file/a.png"), "created_at": iso(now)}));
+    u.hook("message.sent_from_phone", phone, "rahasia-uji").await;
+    *want.last_mut().unwrap() = row("", "image", "ready");
+    until(want).await;
+    assert_eq!(u.count("select count(*) from chat_media where gone").await, 1, "yang masih ditunggu tidak dianggap hilang");
+
+    let open = async |media: i64, cookie: &str, range: Option<&str>| {
+        let mut r = Request::builder().uri(format!("/media/{media}")).header(header::COOKIE, cookie);
+        if let Some(v) = range { r = r.header(header::RANGE, v); }
+        let res = u.app.clone().oneshot(r.body(Body::empty()).unwrap()).await.unwrap();
+        let h = |k: header::HeaderName| res.headers().get(k).map(|v| v.to_str().unwrap().to_string()).unwrap_or_default();
+        (res.status(), h(header::CONTENT_TYPE), h(header::CONTENT_DISPOSITION), h(header::CACHE_CONTROL), axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap())
+    };
+    let media = async |sql: &'static str| u.count(sql).await;
+    let photo = media("select id from chat_media where message_id = 'in2'").await;
+    let (s, kind, name, cache, body) = open(photo, &u.cookie, None).await;
+    assert_eq!((s, kind.as_str(), &body[..]), (StatusCode::OK, "image/png", &png[..]));
+    assert!(name.starts_with("inline") && cache.contains("immutable"));
+    assert_eq!(u.count("select (width * 10 + height)::bigint from chat_media where message_id = 'in2'").await, 32);
+    assert_eq!(open(photo, "", None).await.0, StatusCode::UNAUTHORIZED, "hanya yang sudah masuk");
+    let (s, .., body) = open(media("select id from chat_media where message_id = 'out1'").await, &u.cookie, Some("bytes=300-309")).await;
+    assert_eq!((s, &body[..]), (StatusCode::PARTIAL_CONTENT, &video[300..310]));
+    let (_, kind, name, ..) = open(media("select id from chat_media where message_id = 'in9'").await, &u.cookie, None).await;
+    assert!(kind == "application/octet-stream" && name.starts_with("attachment"), "halaman kiriman orang tidak pernah dibuka di browser");
+    assert_eq!(open(media("select id from chat_media where message_id = 'out3'").await, &u.cookie, None).await.0, StatusCode::NOT_FOUND);
+    job.abort();
+    let _ = std::fs::remove_dir_all(&u.st.cfg.media_dir);
+}

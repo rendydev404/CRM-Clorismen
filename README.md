@@ -29,7 +29,7 @@ Mengubah tampilan: biarkan server menyala, lalu `pnpm dev` di folder `web` dan b
 
 ## Layar Chat
 
-Percakapan nomor resmi disalin dari mesin ChatGerCep Clorismen, dan balasan admin dikirim lewat mesin itu supaya AI-nya berhenti dulu di chat tersebut. Pesan otomatis dari CRM ikut tampil, juga untuk customer yang belum pernah membalas. Halaman Chat > Kontak mengatur siapa yang dibalas AI; aturannya disimpan di ChatGerCep. Isi `CHATGERCEP_*` di `.env`. Untuk mencobanya dengan percakapan fiktif: `node tools/chat-tiruan.mjs`.
+Percakapan nomor resmi disalin dari mesin ChatGerCep Clorismen, dan balasan admin dikirim lewat mesin itu supaya AI-nya berhenti dulu di chat tersebut. Pesan otomatis dari CRM ikut tampil, juga untuk customer yang belum pernah membalas. Halaman Chat > Kontak mengatur siapa yang dibalas AI; aturannya disimpan di ChatGerCep. Foto, video, suara, dan dokumen disalin dari SendWia ke `MEDIA_DIR` (volume `media` di server) begitu webhook masuk, karena SendWia menghapusnya setelah 30 hari. Isi `CHATGERCEP_*` di `.env`. Untuk mencobanya dengan percakapan fiktif: `node tools/chat-tiruan.mjs`.
 
 ## Server produksi
 
@@ -55,6 +55,7 @@ $env:DATABASE_URL = "postgres://postgres@127.0.0.1:55442/crm_clorismen"; cargo t
 | `src/wa.rs` | Antrean dan pengiriman pesan, webhook status |
 | `src/templates.rs`, `src/sendwia.rs` | Template dan sambungan ke SendWia |
 | `src/rules.rs`, `src/erp.rs` | Pemilihan pesan otomatis, pesanan dari ERP |
+| `src/media.rs` | Media di chat: menyalin, mencocokkan dengan pesannya, dan menyajikan |
 | `src/chat.rs`, `src/chatgercep.rs` | Layar Chat dan sambungan ke ChatGerCep |
 | `src/live.rs` | Kabar langsung ke browser (SSE), supaya layar tidak perlu bertanya terus |
 | `src/outbox.rs` | Tanda terkirim, sampai, dan dibaca dari SendWia |

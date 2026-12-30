@@ -122,6 +122,9 @@ async fn pull(st: &AppState, c: &ChatGercep) -> anyhow::Result<bool> {
     for (r, key, news) in changed.into_iter().rev() {
         store(st, c, &r, &key, news).await?;
     }
+    if any {
+        crate::media::link(&st.db).await?;
+    }
     Ok(any)
 }
 
@@ -254,10 +257,10 @@ pub struct ChatRow {
     pub ai_silent: bool,
 }
 fn columns() -> String {
-    format!("ch.id, coalesce(nullif(c.name, 'Customer'), nullif(ch.contact_name, ''), nullif(ch.name, ''), ch.phone) as name, ch.phone, c.id as customer_id, coalesce(left(regexp_replace(w.body, '\\s+', ' ', 'g'), 120), ch.snippet) as snippet,
+    format!("ch.id, coalesce(nullif(c.name, 'Customer'), nullif(ch.contact_name, ''), nullif(ch.name, ''), ch.phone) as name, ch.phone, c.id as customer_id, coalesce(left(regexp_replace(w.body, '\\s+', ' ', 'g'), 120), (select {word} || case when d.caption = '' then '' else ': ' || left(d.caption, 100) end from (select m.id from chat_messages m where m.chat_id = ch.id order by m.id desc limit 1) m join chat_media d on d.chat_message_id = m.id), ch.snippet) as snippet,
         case when w.id is null then coalesce(ch.last_by, 'crm') else 'crm' end as last_by, coalesce(ch.sort_at, now()) as last_at, ch.remote_id is not null as started,
         coalesce(w.status, (select o.status from (select m.id from chat_messages m where m.chat_id = ch.id order by m.id desc limit 1) m join wa_outbox o on o.chat_message_id = m.id where ch.last_by <> 'customer')) as last_status, ({WAITING}) is true as waiting,
-        case when ch.ai = 'paused' and ch.paused_until <= now() then 'on' else ch.ai end as ai, ch.paused_until, ch.contact_rule, ch.ai_silent")
+        case when ch.ai = 'paused' and ch.paused_until <= now() then 'on' else ch.ai end as ai, ch.paused_until, ch.contact_rule, ch.ai_silent", word = crate::media::WORD)
 }
 /// `w`: pesan otomatis dari CRM, hanya bila itu yang terakhir di chat ini.
 const FROM: &str = " from chats ch left join customers c on c.phone_key = ch.phone_key left join wa_messages w on w.id = ch.crm_id and (ch.last_at is null or ch.crm_at > ch.last_at)";
@@ -319,6 +322,9 @@ pub struct ChatMessage {
     /// Template, bukan tulisan AI: pesan otomatis dari ERP atau ChatGerCep.
     pub template: bool,
     pub at: DateTime<Utc>,
+    /// Foto, video, suara, atau dokumennya. `text` lalu hanya tulisan yang menyertainya.
+    #[sqlx(json(nullable))]
+    pub media: Option<crate::media::ChatMedia>,
 }
 #[derive(Debug, Serialize, sqlx::FromRow, TS)]
 #[ts(export)]
@@ -357,15 +363,21 @@ async fn show(_: User, State(st): State<AppState>, Path(id): Path<i64>, Query(q)
 
 async fn thread(st: &AppState, id: i64, limit: i64) -> ApiResult<ChatThread> {
     let chat: ChatRow = sqlx::query_as(sqlx::AssertSqlSafe(format!("select {}{FROM} where ch.id = $1", columns()))).bind(id).fetch_one(&st.db).await?;
-    let messages = sqlx::query_as::<_, ChatMessage>("select m.id, m.by, m.text, coalesce(m.error, case when o.status = 'failed' then coalesce(o.error, 'Ditolak WhatsApp tanpa keterangan.') end) as error, o.status, coalesce(o.template_id is not null, false) as template, m.at
-        from chat_messages m left join wa_outbox o on o.chat_message_id = m.id where m.chat_id = $1 order by m.id desc limit $2").bind(id).bind(limit + 1).fetch_all(&st.db);
+    let messages = sqlx::query_as::<_, ChatMessage>(sqlx::AssertSqlSafe(format!("select m.id, m.by, m.text, coalesce(m.error, case when o.status = 'failed' then coalesce(o.error, 'Ditolak WhatsApp tanpa keterangan.') end) as error, o.status, coalesce(o.template_id is not null, false) as template, m.at, {} as media
+        from chat_messages m left join wa_outbox o on o.chat_message_id = m.id left join chat_media d on d.chat_message_id = m.id where m.chat_id = $1 order by m.id desc limit $2", crate::media::JSON))).bind(id).bind(limit + 1).fetch_all(&st.db);
     let at = sqlx::query_scalar::<_, Option<DateTime<Utc>>>("select customer_at from chats where id = $1").bind(id).fetch_one(&st.db);
     let customer = sqlx::query_as::<_, ChatCustomer>("select c.id, c.orders_count, c.total_spent, c.last_order_at, (select summary from orders o where o.customer_id = c.id and not o.cancelled order by o.ordered_at desc, o.id desc limit 1) as last_summary from customers c where c.id = $1").bind(chat.customer_id).fetch_optional(&st.db);
-    let sent = sqlx::query_as::<_, ChatMessage>(sqlx::AssertSqlSafe(format!("select -id as id, 'crm' as by, body as text, case when status = 'failed' then error end as error, status, true as template, sent_at as at from wa_messages where customer_id = $1 and {SHOWN}"))).bind(chat.customer_id).fetch_all(&st.db);
+    let sent = sqlx::query_as::<_, ChatMessage>(sqlx::AssertSqlSafe(format!("select -id as id, 'crm' as by, body as text, case when status = 'failed' then error end as error, status, true as template, sent_at as at, null::json as media from wa_messages where customer_id = $1 and {SHOWN}"))).bind(chat.customer_id).fetch_all(&st.db);
     let (mut messages, at, customer, sent) = tokio::try_join!(messages, at, customer, sent)?;
     let more = messages.len() as i64 > limit;
     messages.truncate(limit as usize);
     messages.reverse();
+    for m in &mut messages {
+        m.media = m.media.take().or_else(|| crate::media::lost(&m.text, m.at));
+        if m.media.is_some() {
+            m.text = crate::media::caption(&m.text).to_string();
+        }
+    }
     let oldest = messages.first().map(|m| m.at);
     messages.extend(sent.into_iter().filter(|s| !more || oldest.is_some_and(|o| o <= s.at)));
     messages.sort_by_key(|m| m.at);

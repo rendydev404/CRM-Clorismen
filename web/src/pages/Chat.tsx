@@ -14,6 +14,7 @@ import { useLive } from '@/lib/live'
 import { chatRoute } from '@/router'
 import { Button, Chip, cx, Empty, ErrorBox, Skeleton, Textarea } from '@/ui'
 import { Search } from '@/ui/Search'
+import { Media } from './ChatMedia'
 
 /** Dimuat hanya saat aturan sebuah kontak dibuka. */
 const ContactForm = lazy(() => import('./Contacts').then((m) => ({ default: m.ContactForm })))
@@ -89,7 +90,7 @@ export default function Chat() {
                       <Tick status={r.last_status} bare />
                       <span className="min-w-0 flex-1 truncate text-[13px] text-muted">
                         {WHO[r.last_by] && <span className={cx(r.last_by === 'admin' && 'font-semibold text-brand-ink')}>{WHO[r.last_by]}: </span>}
-                        {r.snippet}
+                        {r.snippet.replace(/^\[(Lampiran media|Foto|Stiker|Video|Dokumen|Pesan suara)\]/, '$1')}
                       </span>
                       {r.waiting ? <Chip tone="warn">Perlu dibalas</Chip> : r.ai_silent ? <Chip>Tanpa AI</Chip> : r.ai !== 'on' && <Chip>AI dijeda</Chip>}
                     </span>
@@ -202,7 +203,7 @@ function Thread({ id }: { id: number }) {
               </Fragment>
             )
           })}
-          {reply.isPending && <Bubble m={{ id: 0, by: 'admin', text: reply.variables, error: null, status: null, template: false, at: new Date(reply.submittedAt).toISOString() }} sending />}
+          {reply.isPending && <Bubble m={{ id: 0, by: 'admin', text: reply.variables, error: null, status: null, template: false, at: new Date(reply.submittedAt).toISOString(), media: null }} sending />}
         </div>
       </div>
       <Composer id={id} until={d.reply_until} replied={d.replied} ai={d.chat.ai_silent ? 'silent' : d.chat.ai} busy={reply.isPending} send={(text, failed) => reply.mutate(text, { onError: failed })} />
@@ -222,9 +223,10 @@ function Bubble({ m, sending }: { m: ChatMessage; sending?: boolean }) {
       ) : (
         mine && <p className="mb-0.5 text-right text-[12px] font-semibold text-muted">{m.by === 'ai' && m.template ? 'Pesan otomatis' : LABEL[m.by]}</p>
       )}
-      <div className={cx('rounded-xl px-3.5 py-2', mine ? 'rounded-br-sm' : 'rounded-bl-sm', admin ? 'by-admin' : mine ? 'bg-soft' : 'bg-card', sending && 'opacity-60')}>
-        <p className="whitespace-pre-line [overflow-wrap:anywhere]">{linked(m.text)}</p>
-        <p className="num mt-0.5 flex items-center justify-end gap-2 text-[11.5px] text-muted">
+      <div className={cx('rounded-xl', m.media ? 'p-1.5' : 'px-3.5 py-2', mine ? 'rounded-br-sm' : 'rounded-bl-sm', admin ? 'by-admin' : mine ? 'bg-soft' : 'bg-card', sending && 'opacity-60')}>
+        {m.media && <Media m={m.media} />}
+        {m.text && <p className={cx('whitespace-pre-line [overflow-wrap:anywhere]', m.media && 'w-0 min-w-full px-2 pt-1.5')}>{linked(m.text)}</p>}
+        <p className={cx('num mt-0.5 flex items-center justify-end gap-2 text-[11.5px] text-muted', m.media && 'px-2 pb-0.5')}>
           {sending ? 'Mengirim…' : jam(m.at)}
           <Tick status={m.status} />
         </p>

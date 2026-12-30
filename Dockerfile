@@ -19,10 +19,10 @@ COPY --from=web /web/dist web/dist
 RUN touch src/main.rs src/lib.rs && cargo build --release --locked
 
 FROM debian:trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/* && useradd --system --uid 10001 crm
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/* && useradd --system --uid 10001 crm && install -d -o crm -g crm /media
 COPY --from=build /src/target/release/crm /usr/local/bin/crm
 USER crm
-ENV BIND=0.0.0.0:8790
+ENV BIND=0.0.0.0:8790 MEDIA_DIR=/media
 EXPOSE 8790
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s CMD curl -fsS http://127.0.0.1:8790/healthz || exit 1
 CMD ["crm"]

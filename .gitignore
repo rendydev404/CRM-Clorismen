@@ -1,6 +1,7 @@
 /target
 /.pgdata
 /.logs
+/.media
 .env
 .env.*
 !.env.example
