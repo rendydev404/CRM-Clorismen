@@ -1020,3 +1020,25 @@ async fn chat_baru_dikabari_lewat_webhook(pool: PgPool) {
     assert_eq!(k.next().await, None);
     worker.abort();
 }
+
+#[sqlx::test]
+async fn kabar_erp_harus_bertanda_tangan(pool: PgPool) {
+    let st = AppState::for_test(pool, crm::config::Config::for_test()).await;
+    let app = crm::app(st.clone());
+    let send = async |body: &'static str, secret: &str, age: i64| {
+        let t = chrono::Utc::now().timestamp() - age;
+        let mut m = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+        m.update(format!("{t}.{body}").as_bytes());
+        let r = Request::builder().method("POST").uri("/api/webhooks/erp").header("x-erp-signature", format!("t={t},v1={}", hex::encode(m.finalize().into_bytes()))).body(Body::from(body)).unwrap();
+        app.clone().oneshot(r).await.unwrap().status()
+    };
+    let woken = async || tokio::time::timeout(std::time::Duration::from_millis(50), st.erp_wake.notified()).await.is_ok();
+    let deleted = || st.erp_deleted.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(send(r#"{"type":"orders.changed"}"#, "salah", 0).await, StatusCode::FORBIDDEN);
+    assert_eq!(send(r#"{"type":"orders.changed"}"#, "rahasia-erp", 4 * 86_400).await, StatusCode::FORBIDDEN);
+    assert!(!woken().await);
+    assert_eq!(send(r#"{"type":"orders.changed"}"#, "rahasia-erp", 0).await, StatusCode::NO_CONTENT);
+    assert!(woken().await && !deleted());
+    assert_eq!(send(r#"{"type":"orders.deleted"}"#, "rahasia-erp", 0).await, StatusCode::NO_CONTENT);
+    assert!(woken().await && deleted());
+}

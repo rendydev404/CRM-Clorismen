@@ -2,13 +2,13 @@
 use crm::erp;
 use sqlx::{MySqlPool, PgPool};
 
-async fn fake() -> Option<MySqlPool> {
+async fn fake(name: &str) -> Option<MySqlPool> {
     let url = std::env::var("ERP_TEST_URL").ok()?;
     let root = MySqlPool::connect(&url).await.expect("MySQL uji");
-    for q in ["drop database if exists crm_uji_erp", "create database crm_uji_erp character set utf8mb4"] {
-        sqlx::query(q).execute(&root).await.unwrap();
+    for q in [format!("drop database if exists {name}"), format!("create database {name} character set utf8mb4")] {
+        sqlx::query(sqlx::AssertSqlSafe(q)).execute(&root).await.unwrap();
     }
-    let db = erp::connect(&format!("{}/crm_uji_erp", url.trim_end_matches('/'))).await.unwrap();
+    let db = erp::connect(&format!("{}/{name}", url.trim_end_matches('/'))).await.unwrap();
     sqlx::query("create table orders (id bigint unsigned auto_increment primary key, invoice_number varchar(255) unique, channel varchar(255) not null, shop_slot tinyint unsigned null, crm_type varchar(20) null, customer_name varchar(255) not null,
         customer_phone varchar(255) not null, shipping_city varchar(80) null, courier varchar(255) not null default 'J&T Express', tracking_number varchar(255) null, status varchar(255) not null default 'paid', refund_completed_at timestamp null,
         subtotal bigint unsigned not null default 0, ordered_at datetime not null, shipped_at datetime null, updated_at timestamp null, key (updated_at))").execute(&db).await.unwrap();
@@ -18,7 +18,7 @@ async fn fake() -> Option<MySqlPool> {
 
 #[sqlx::test]
 async fn pesanan_erp_disalin_bertahap(pool: PgPool) {
-    let Some(my) = fake().await else { return };
+    let Some(my) = fake("crm_uji_erp").await else { return };
     let run = async |q: &'static str| { sqlx::query(q).execute(&my).await.unwrap(); };
     let count = async |q: &'static str| sqlx::query_scalar::<_, i64>(q).fetch_one(&pool).await.unwrap();
     // 700 pesanan di detik yang sama (dua putaran), dan nomor tersensor yang harus dilewati.
@@ -53,4 +53,29 @@ async fn pesanan_erp_disalin_bertahap(pool: PgPool) {
     assert_eq!(erp::prune(&pool, &my).await.unwrap(), 0);
     assert_eq!(count("select count(*) from orders").await, 702);
     run("drop database crm_uji_erp").await;
+}
+
+/// Pekerja aslinya: diam selama tidak ada kabar, menyalin begitu dikabari, dan menghapus yang dihapus di ERP.
+#[sqlx::test]
+async fn erp_dibaca_hanya_saat_ada_kabar(pool: PgPool) {
+    let Some(my) = fake("crm_uji_kabar").await else { return };
+    let add = async |id: i64| { sqlx::query("insert into orders (id, invoice_number, channel, crm_type, customer_name, customer_phone, status, subtotal, ordered_at, updated_at) values (?, ?, 'crm', 'retail', 'Budi', ?, 'completed', 5, now(), now())").bind(id).bind(format!("CRM-{id}")).bind(format!("62812{id:08}")).execute(&my).await.unwrap(); };
+    let st = crm::state::AppState { erp: Some(my.clone()), ..crm::state::AppState::for_test(pool.clone(), crm::config::Config::for_test()).await };
+    let copied = async || sqlx::query_scalar::<_, i64>("select count(*) from orders").fetch_one(&pool).await.unwrap();
+    let becomes = async |n: i64| { for _ in 0..80 { if copied().await == n { return true } tokio::time::sleep(std::time::Duration::from_millis(100)).await } false };
+    add(1).await;
+    let job = tokio::spawn(erp::worker(st.clone()));
+    assert!(becomes(1).await, "server baru menyala: yang terlewat langsung disalin");
+    add(2).await;
+    add(3).await;
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    assert_eq!(copied().await, 1, "tanpa kabar ERP tidak ditanya");
+    st.erp_wake.notify_one();
+    assert!(becomes(3).await);
+    sqlx::query("delete from orders where id = 2").execute(&my).await.unwrap();
+    st.erp_deleted.store(true, std::sync::atomic::Ordering::Relaxed);
+    st.erp_wake.notify_one();
+    assert!(becomes(2).await);
+    job.abort();
+    sqlx::query("drop database crm_uji_kabar").execute(&my).await.unwrap();
 }

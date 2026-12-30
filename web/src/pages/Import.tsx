@@ -8,7 +8,8 @@ import { useMe } from '@/api/me'
 import type { ErpState } from '@/api/types/ErpState'
 import type { ImportRow } from '@/api/types/ImportRow'
 import { PageTitle } from '@/app/Shell'
-import { angka, CHANNEL, jam, tglJam } from '@/lib/format'
+import { angka, CHANNEL, tglJam } from '@/lib/format'
+import { useLive } from '@/lib/live'
 import { Button, Card, Chip, Confirm, cx, Empty, ErrorBox, Skeleton } from '@/ui'
 
 export default function Import() {
@@ -59,7 +60,8 @@ export default function Import() {
 
 /** Pesanan yang masuk sendiri dari ERP. */
 function Erp() {
-  const q = useQuery({ queryKey: ['erp'], queryFn: ({ signal }) => api.get<ErpState>('/erp', undefined, signal), refetchInterval: 30_000 })
+  const live = useLive()
+  const q = useQuery({ queryKey: ['erp'], queryFn: ({ signal }) => api.get<ErpState>('/erp', undefined, signal), refetchInterval: live ? false : 30_000 })
   const e = q.data
   if (q.isPending) return <section className="card" data-tour="erp"><Skeleton rows={2} /></section>
   if (!e?.connected) return null
@@ -74,10 +76,10 @@ function Erp() {
           <p className="text-[13.5px] font-medium text-bad">{e.error}</p>
         ) : (
           <p className="num text-[13.5px] text-muted">
-            {angka(e.customers)} customer dan {angka(e.orders)} pesanan. {e.at ? `Terakhir diperiksa pukul ${jam(e.at)}, tiap menit.` : 'Pembacaan pertama sedang berjalan.'}
+            {angka(e.customers)} customer dan {angka(e.orders)} pesanan. {e.at ? `Terakhir diperbarui ${tglJam(e.at)}.` : 'Pembacaan pertama sedang berjalan.'}
           </p>
         )}
-        <p className="text-[13.5px] text-muted">Pesanan Shopee, TikTok Shop, dan Lazada yang nomor HP-nya disensor tidak ikut, karena orangnya tidak bisa dihubungi.</p>
+        <p className="text-[13.5px] text-muted">Pesanan baru langsung masuk begitu tersimpan di ERP. Pesanan Shopee, TikTok Shop, dan Lazada yang nomor HP-nya disensor tidak ikut, karena orangnya tidak bisa dihubungi.</p>
       </div>
     </section>
   )

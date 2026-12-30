@@ -19,6 +19,7 @@ services:
       CHATGERCEP_KEY: ${CHATGERCEP_KEY:-}
       CHATGERCEP_NOMOR: ${CHATGERCEP_NOMOR:-}
       ERP_DATABASE_URL: ${ERP_DATABASE_URL:-}
+      ERP_WEBHOOK_SECRET: ${ERP_WEBHOOK_SECRET:-}
     networks: [dalam, coolify]
     mem_limit: 512m
     logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }

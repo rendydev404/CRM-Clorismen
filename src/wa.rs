@@ -444,7 +444,7 @@ async fn cancel(_: User, State(st): State<AppState>, Path(id): Path<i64>) -> Api
 // Webhook SendWia: status pesan, permintaan berhenti, dan tanda ada pesan baru.
 
 /// "t=<detik>,v1=<hex>": HMAC-SHA256 dari "<t>.<isi>". Kiriman ulang diterima sampai tiga hari.
-fn signed(secret: &str, header: &str, body: &[u8], now: i64) -> bool {
+pub(crate) fn signed(secret: &str, header: &str, body: &[u8], now: i64) -> bool {
     let part = |k: &'static str| header.split(',').filter_map(move |p| p.trim().split_once('=')).filter(move |p| p.0 == k).map(|p| p.1);
     let Some(t) = part("t").next().filter(|t| t.parse::<i64>().is_ok_and(|t| (now - t).abs() < 3 * 86_400)) else { return false };
     part("v1").filter_map(|h| hex::decode(h).ok()).any(|h| {

@@ -7,7 +7,7 @@ import { useMe } from '@/api/me'
 import type { Now } from '@/api/types/Now'
 import { angka } from '@/lib/format'
 import { cx, Skeleton } from '@/ui'
-import { useNews } from '@/lib/live'
+import { useLive, useNews } from '@/lib/live'
 import { Dock } from './Dock'
 import { Find } from './Find'
 import { type Badges, MENU } from './menu'
@@ -36,7 +36,8 @@ export function Shell() {
   const client = useQueryClient()
   const [dark, toggle] = useTheme()
   useNews()
-  const n = useQuery({ ...nowQuery, refetchInterval: 60_000 }).data
+  const live = useLive()
+  const n = useQuery({ ...nowQuery, refetchInterval: live ? 300_000 : 60_000 }).data
   const logout = useMutation({
     mutationFn: () => api.post('/auth/logout'),
     meta: { quiet: true },

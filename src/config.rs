@@ -10,6 +10,8 @@ pub struct Config {
     pub chat: Option<ChatGercep>,
     /// mysql://… akun baca-saja di database ERP. Kosong = data hanya dari impor berkas.
     pub erp_url: Option<String>,
+    /// Rahasia webhook ERP: ERP mengabari saat pesanan berubah. Kosong = ERP diperiksa tiap menit.
+    pub erp_webhook_secret: Option<String>,
 }
 
 /// Mesin ChatGerCep Clorismen, yang AI-nya menjawab balasan di nomor resmi. Tanpa ini layar Chat kosong.
@@ -70,6 +72,7 @@ impl Config {
                 _ => None,
             },
             erp_url: opt("ERP_DATABASE_URL"),
+            erp_webhook_secret: opt("ERP_WEBHOOK_SECRET"),
         })
     }
 
@@ -83,6 +86,7 @@ impl Config {
             wa_webhook_secret: Some("rahasia-uji".into()),
             chat: None,
             erp_url: None,
+            erp_webhook_secret: Some("rahasia-erp".into()),
         }
     }
 }

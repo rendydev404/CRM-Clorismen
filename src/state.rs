@@ -1,6 +1,6 @@
 use crate::config::Config;
 use sqlx::{PgPool, postgres::{PgConnectOptions, PgPoolOptions}};
-use std::{collections::HashMap, str::FromStr, sync::{Arc, Mutex}, time::{Duration, Instant}};
+use std::{collections::HashMap, str::FromStr, sync::{Arc, Mutex, atomic::AtomicBool}, time::{Duration, Instant}};
 use tokio::sync::{Notify, Semaphore, broadcast, watch};
 
 type LastSync = (Instant, Result<(), crate::chatgercep::Rejected>);
@@ -21,6 +21,9 @@ pub struct AppState {
     pub outbox_sync: Arc<tokio::sync::Mutex<()>>,
     /// Webhook: ada pesan baru, chat perlu disamakan sekarang.
     pub chat_wake: Arc<Notify>,
+    /// Webhook ERP: ada pesanan berubah, dan apakah ada yang dihapus.
+    pub erp_wake: Arc<Notify>,
+    pub erp_deleted: Arc<AtomicBool>,
     /// Topik yang berubah, diteruskan ke browser yang terbuka (live.rs).
     pub news: broadcast::Sender<&'static str>,
     /// true = server sedang dimatikan. Sambungan ke browser ditutup supaya tidak menahannya.
@@ -39,7 +42,7 @@ impl AppState {
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let http = reqwest::Client::builder().timeout(Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build()?;
-        Ok(Self { db, erp: None, cfg: Arc::new(cfg), http, login_tries: Arc::default(), hashing: Arc::new(Semaphore::new(4)), heavy: Arc::new(Semaphore::new(2)), chat_sync: Arc::default(), outbox_sync: Arc::default(), chat_wake: Arc::default(), news: broadcast::channel(16).0, closing: Arc::new(watch::channel(false).0) })
+        Ok(Self { db, erp: None, cfg: Arc::new(cfg), http, login_tries: Arc::default(), hashing: Arc::new(Semaphore::new(4)), heavy: Arc::new(Semaphore::new(2)), chat_sync: Arc::default(), outbox_sync: Arc::default(), chat_wake: Arc::default(), erp_wake: Arc::default(), erp_deleted: Arc::default(), news: broadcast::channel(16).0, closing: Arc::new(watch::channel(false).0) })
     }
 
     pub async fn for_test(p: PgPool, cfg: Config) -> Self {

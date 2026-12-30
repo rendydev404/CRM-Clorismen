@@ -1,12 +1,12 @@
 //! Pesanan dari database ERP Clorismen, dibaca saja dan hanya yang berubah. Nomor yang disensor toko (Shopee, TikTok, Lazada) dilewati di sana,
 //! karena tanpa nomor HP orangnya tidak bisa dikenali maupun dihubungi.
-use crate::{auth::User, error::ApiResult, imports::parse::{Item, ParsedOrder}, phone, rules, state::AppState};
-use axum::{Json, Router, extract::State, routing::get};
+use crate::{auth::User, error::{ApiResult, AppError}, imports::parse::{Item, ParsedOrder}, phone, rules, state::AppState, wa};
+use axum::{Json, Router, body::Bytes, extract::State, http::{HeaderMap, StatusCode}, routing::{get, post}};
 use chrono::{DateTime, FixedOffset, NaiveDateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{AssertSqlSafe, MySqlPool, PgConnection, PgPool, mysql::MySqlPoolOptions, types::Json as Jsonb};
-use std::{collections::HashMap, time::{Duration, Instant}};
+use std::{collections::HashMap, sync::atomic::Ordering, time::{Duration, Instant}};
 use ts_rs::TS;
 
 const BATCH: usize = 500;
@@ -202,19 +202,42 @@ pub async fn prune(db: &PgPool, erp: &MySqlPool) -> anyhow::Result<u64> {
     Ok(sqlx::query("delete from orders where erp_id is not null and channel in ('retail', 'seller', 'website') and erp_id <> all($1)").bind(ids).execute(db).await?.rows_affected())
 }
 
-/// Tiap menit: salin yang berubah, lalu biarkan sistem memilih pesannya.
+/// Tanpa kabar dari ERP selama ini, tetap disamakan sekali untuk kabar yang tidak sampai.
+const SAFETY: Duration = Duration::from_secs(6 * 3600);
+/// Aturan pesan juga bergantung waktu (misalnya 30 hari setelah belanja), jadi antrean disusun ulang paling lambat tiap jam. Hanya database sendiri.
+const REPLAN: Duration = Duration::from_secs(3600);
+/// Satu simpan di ERP bisa menghasilkan beberapa kabar: dikumpulkan dulu.
+const SETTLE: Duration = Duration::from_secs(2);
+
+/// Jeda sampai antrean pesan perlu disusun lagi: saat pesanan yang belum dibayar genap dua jam (lihat `rules`), paling lama REPLAN.
+async fn until_replan(db: &PgPool) -> Duration {
+    let secs: Option<f64> = sqlx::query_scalar("select extract(epoch from min(ordered_at) + interval '2 hours' - now())::float8 from orders where status = 'unpaid' and auto and ordered_at > now() - interval '2 hours'")
+        .fetch_one(db).await.unwrap_or_default();
+    secs.map_or(REPLAN, |s| Duration::from_secs_f64(s.max(0.0) + 1.0).min(REPLAN))
+}
+
+/// Salin yang berubah begitu ERP mengabari, lalu biarkan sistem memilih pesannya. Tanpa rahasia webhook, ERP diperiksa tiap menit.
 pub async fn worker(st: AppState) {
-    let mut pruned = None::<Instant>;
+    let hook = st.cfg.erp_webhook_secret.is_some();
+    let (mut pulled, mut pruned) = (None::<Instant>, None::<Instant>);
+    let mut woken = true;
     loop {
-        if let Some(erp) = &st.erp {
+        let mut failed = false;
+        if let Some(erp) = &st.erp && (woken || !hook || pulled.is_none_or(|t| t.elapsed() > SAFETY)) {
+            let deleted = st.erp_deleted.swap(false, Ordering::Relaxed);
             let result = async {
                 let n = pull(&st.db, erp).await?;
-                if pruned.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
+                if deleted || pruned.is_none_or(|t| t.elapsed() > if hook { SAFETY } else { REPLAN }) {
                     prune(&st.db, erp).await?;
                     pruned = Some(Instant::now());
                 }
                 anyhow::Ok(n)
             }.await;
+            pulled = Some(Instant::now());
+            failed = result.is_err();
+            if failed && deleted {
+                st.erp_deleted.store(true, Ordering::Relaxed);
+            }
             let error = result.as_ref().err().map(|e| {
                 tracing::warn!("ERP: {e:#}");
                 "Database ERP tidak bisa dibaca. Dicoba lagi tiap menit."
@@ -223,12 +246,34 @@ pub async fn worker(st: AppState) {
             if let Err(e) = note {
                 tracing::error!("ERP: {e}");
             }
+            st.tell("erp");
         }
         if let Err(e) = rules::plan(&st).await {
             tracing::error!("memilih pesan otomatis: {e:#}");
         }
-        tokio::time::sleep(Duration::from_secs(60)).await;
+        let rest = if failed || !hook && st.erp.is_some() { Duration::from_secs(60) } else { until_replan(&st.db).await };
+        // Kabar yang datang selagi menyalin tetap tersimpan, jadi langsung dikerjakan di putaran berikutnya.
+        woken = tokio::time::timeout(rest, st.erp_wake.notified()).await.is_ok();
+        if woken {
+            tokio::time::sleep(SETTLE).await;
+        }
+        woken |= failed;
     }
+}
+
+/// ERP mengabari ada pesanan yang berubah. Isinya hanya tanda, tanpa data customer: pesanannya tetap dibaca dari database ERP.
+async fn webhook(State(st): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult<StatusCode> {
+    let secret = st.cfg.erp_webhook_secret.as_deref().ok_or(AppError::Forbidden)?;
+    let given = headers.get("x-erp-signature").and_then(|h| h.to_str().ok()).ok_or(AppError::Forbidden)?;
+    if !wa::signed(secret, given, &body, Utc::now().timestamp()) {
+        return Err(AppError::Forbidden);
+    }
+    let j: serde_json::Value = serde_json::from_slice(&body).map_err(|_| AppError::bad("Isi webhook bukan JSON."))?;
+    if j["type"] == "orders.deleted" {
+        st.erp_deleted.store(true, Ordering::Relaxed);
+    }
+    st.erp_wake.notify_one();
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize)]
@@ -252,7 +297,7 @@ async fn state(_: User, State(st): State<AppState>) -> ApiResult<Json<ErpState>>
     Ok(Json(ErpState { connected: st.erp.is_some(), at: note.as_ref().map(|n| n.at), error: note.and_then(|n| n.error), orders, customers }))
 }
 pub fn router() -> Router<AppState> {
-    Router::new().route("/erp", get(state))
+    Router::new().route("/erp", get(state)).route("/webhooks/erp", post(webhook))
 }
 
 #[cfg(test)]
