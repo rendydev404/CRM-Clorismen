@@ -53,6 +53,9 @@ pub struct Conversation {
     pub kontak: Option<Saved>,
     #[serde(default)]
     pub kontak_diam: bool,
+    /// Pesan terakhir pelanggan menutup obrolan ("ok makasih"), jadi sengaja tidak dibalas.
+    #[serde(default)]
+    pub selesai: bool,
 }
 #[derive(Debug, Clone, Deserialize)]
 pub struct Saved {

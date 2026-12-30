@@ -528,7 +528,7 @@ async fn chatgercep() -> (ChatGercep, Chats) {
         let m = c["m"].as_array().unwrap();
         let n = |p: &str| m.iter().filter(|x| x["peran"] == p).count();
         let last = m.last().unwrap();
-        json!({"id": c["id"], "telepon": c["telepon"], "nama": c["nama"], "cuplikan": last["teks"], "pengirim_akhir": last["peran"], "jumlah": {"masuk": n("pelanggan"), "ai": n("ai"), "manusia": n("manusia")}, "terakhir_pada": last["waktu"], "bot": c["bot"], "jeda_sampai": c["jeda"], "kontak": c["kontak"], "kontak_diam": c["kontak_diam"] == true})
+        json!({"id": c["id"], "telepon": c["telepon"], "nama": c["nama"], "cuplikan": last["teks"], "pengirim_akhir": last["peran"], "jumlah": {"masuk": n("pelanggan"), "ai": n("ai"), "manusia": n("manusia")}, "terakhir_pada": last["waktu"], "bot": c["bot"], "jeda_sampai": c["jeda"], "kontak": c["kontak"], "kontak_diam": c["kontak_diam"] == true, "selesai": c["selesai"] == true})
     }
     let find = |db: &Vec<Value>, id: &str| db.iter().position(|c| c["id"] == id).unwrap();
     let list = |State(db): State<Chats>, Query(q): Q| async move {
@@ -1142,4 +1142,21 @@ async fn media_di_chat(pool: PgPool) {
     assert_eq!(open(media("select id from chat_media where message_id = 'out3'").await, &u.cookie, None).await.0, StatusCode::NOT_FOUND);
     job.abort();
     let _ = std::fs::remove_dir_all(&u.st.cfg.media_dir);
+}
+
+/// "Baik" yang menutup obrolan sengaja tidak dibalas AI, jadi tidak ditandai "Perlu dibalas". Pesan berikutnya kembali dihitung.
+#[sqlx::test]
+async fn ucapan_penutup_bukan_perlu_dibalas(pool: PgPool) {
+    let (chat, db) = chatgercep().await;
+    let now = chrono::Utc::now().timestamp();
+    let m = |id: &str, who: &str, text: &str, ago: i64| json!({"id": id, "peran": who, "teks": text, "waktu": now - ago});
+    db.lock().unwrap().push(json!({"id": "51", "telepon": "6281200000001", "nama": "Budi", "bot": "aktif", "jeda": 0, "m": [m("1", "ai", "ditunggu ya kak", 900), m("2", "pelanggan", "Baik", 800)]}));
+    let u = Uji::new(pool, Config { chat: Some(chat), ..Config::for_test() }).await;
+    let waiting = async || { crm::chat::sync(&u.st, true).await.unwrap(); (u.get("/chats").await["waiting"].as_i64().unwrap(), u.get("/home/now").await["chat_waiting"].as_i64().unwrap()) };
+    assert_eq!(waiting().await, (1, 1));
+    db.lock().unwrap()[0]["selesai"] = json!(true);
+    assert_eq!(waiting().await, (0, 0));
+    db.lock().unwrap()[0]["selesai"] = json!(false);
+    db.lock().unwrap()[0]["m"].as_array_mut().unwrap().push(m("3", "pelanggan", "eh ongkirnya berapa", 300));
+    assert_eq!(waiting().await, (1, 1));
 }

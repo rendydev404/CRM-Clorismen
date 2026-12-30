@@ -21,8 +21,8 @@ const WINDOW_HOURS: i64 = 24;
 const TAKE_OVER_MINUTES: i32 = 24 * 60;
 const AFTER_REPLY_MINUTES: i64 = 60;
 const MESSAGES: i64 = 50;
-/// Belum dijawab siapa pun: AI biasanya membalas dalam hitungan detik. Yang sudah lewat 24 jam tidak bisa dibalas lagi.
-pub const WAITING: &str = "ch.last_by = 'customer' and ch.customer_at > now() - interval '24 hours' and ch.customer_at < now() - interval '2 minutes'";
+/// Belum dijawab siapa pun, dan bukan ucapan penutup: AI biasanya membalas dalam hitungan detik. Yang sudah lewat 24 jam tidak bisa dibalas lagi.
+pub const WAITING: &str = "ch.last_by = 'customer' and not ch.closed and ch.customer_at > now() - interval '24 hours' and ch.customer_at < now() - interval '2 minutes'";
 
 fn by(role: &str) -> &'static str {
     match role {
@@ -54,6 +54,7 @@ struct Known {
     contact_name: Option<String>,
     contact_rule: Option<String>,
     ai_silent: bool,
+    closed: bool,
 }
 /// Kontak tersimpan: (nama, aturan).
 fn contact(c: &Conversation) -> (Option<&str>, Option<&'static str>) {
@@ -97,7 +98,7 @@ async fn pull(st: &AppState, c: &ChatGercep) -> anyhow::Result<bool> {
         let page = cg::conversations(&st.http, c, after.as_deref()).await.map_err(PullError)?;
         let rows: Vec<(Conversation, String)> = page.data.into_iter().filter_map(|r| r.telepon.as_deref().and_then(phone::key).map(|k| (r, k))).collect();
         let keys: Vec<String> = rows.iter().map(|r| r.1.clone()).collect();
-        let known: HashMap<String, Known> = sqlx::query_as::<_, Known>("select phone_key, remote_id, total, last_at, ai, paused_until, contact_name, contact_rule, ai_silent from chats where phone_key = any($1)")
+        let known: HashMap<String, Known> = sqlx::query_as::<_, Known>("select phone_key, remote_id, total, last_at, ai, paused_until, contact_name, contact_rule, ai_silent, closed from chats where phone_key = any($1)")
             .bind(keys).fetch_all(&st.db).await?.into_iter().map(|r| (r.phone_key.clone(), r)).collect();
         let before = changed.len();
         for (r, key) in rows {
@@ -105,7 +106,7 @@ async fn pull(st: &AppState, c: &ChatGercep) -> anyhow::Result<bool> {
             let old = known.get(&key);
             let news = old.is_none_or(|k| k.remote_id.is_none_or(|id| id.to_string() != r.id) || k.total != total || k.last_at != time(r.terakhir_pada));
             let (state, until) = ai(&r);
-            if news || old.is_some_and(|k| k.ai != state || k.paused_until != until || k.ai_silent != r.kontak_diam || (k.contact_name.as_deref(), k.contact_rule.as_deref()) != contact(&r)) {
+            if news || old.is_some_and(|k| k.ai != state || k.paused_until != until || k.ai_silent != r.kontak_diam || k.closed != r.selesai || (k.contact_name.as_deref(), k.contact_rule.as_deref()) != contact(&r)) {
                 changed.push((r, key, news));
             }
         }
@@ -149,12 +150,12 @@ async fn store(st: &AppState, c: &ChatGercep, r: &Conversation, key: &str, news:
     let customer_at = found.iter().filter(|m| m.peran == "pelanggan").map(|m| m.waktu).max().and_then(time);
     let (state, until) = ai(r);
     let mut tx = st.db.begin().await?;
-    let id: i64 = sqlx::query_scalar("insert into chats as c (phone_key, phone, name, remote_id, total, snippet, last_by, last_at, customer_at, ai, paused_until, contact_name, contact_rule, ai_silent) values ($1, $2, $3, $4, $5, $6, $7, coalesce($8, now()), $9, $10, $11, $12, $13, $14)
+    let id: i64 = sqlx::query_scalar("insert into chats as c (phone_key, phone, name, remote_id, total, snippet, last_by, last_at, customer_at, ai, paused_until, contact_name, contact_rule, ai_silent, closed) values ($1, $2, $3, $4, $5, $6, $7, coalesce($8, now()), $9, $10, $11, $12, $13, $14, $15)
         on conflict (phone_key) do update set phone = excluded.phone, name = case when excluded.name = '' then c.name else excluded.name end, remote_id = excluded.remote_id, total = excluded.total, snippet = excluded.snippet,
             last_by = excluded.last_by, last_at = excluded.last_at, customer_at = greatest(c.customer_at, excluded.customer_at), ai = excluded.ai, paused_until = excluded.paused_until,
-            contact_name = excluded.contact_name, contact_rule = excluded.contact_rule, ai_silent = excluded.ai_silent returning id")
+            contact_name = excluded.contact_name, contact_rule = excluded.contact_rule, ai_silent = excluded.ai_silent, closed = excluded.closed returning id")
         .bind(key).bind(r.telepon.as_deref().unwrap_or_default()).bind(r.nama.as_deref().unwrap_or_default()).bind(remote).bind(r.jumlah.masuk + r.jumlah.ai + r.jumlah.manusia)
-        .bind(r.cuplikan.as_deref().unwrap_or_default()).bind(by(&r.pengirim_akhir)).bind(time(r.terakhir_pada)).bind(customer_at).bind(state).bind(until).bind(contact(r).0).bind(contact(r).1).bind(r.kontak_diam).fetch_one(&mut *tx).await?;
+        .bind(r.cuplikan.as_deref().unwrap_or_default()).bind(by(&r.pengirim_akhir)).bind(time(r.terakhir_pada)).bind(customer_at).bind(state).bind(until).bind(contact(r).0).bind(contact(r).1).bind(r.kontak_diam).bind(r.selesai).fetch_one(&mut *tx).await?;
     if !found.is_empty() {
         let ids: Vec<i64> = found.iter().filter_map(|m| m.id.parse().ok()).collect();
         sqlx::query("insert into chat_messages (id, chat_id, by, text, at) select t.id, $1, t.by, t.text, to_timestamp(t.at) from unnest($2::bigint[], $3::text[], $4::text[], $5::bigint[]) t (id, by, text, at) on conflict (id) do nothing")
