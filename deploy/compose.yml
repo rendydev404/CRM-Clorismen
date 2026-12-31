@@ -20,6 +20,7 @@ services:
       CHATGERCEP_NOMOR: ${CHATGERCEP_NOMOR:-}
       ERP_DATABASE_URL: ${ERP_DATABASE_URL:-}
       ERP_WEBHOOK_SECRET: ${ERP_WEBHOOK_SECRET:-}
+      ERP_API_URL: ${ERP_API_URL:-}
     # Foto, video, dan dokumen dari chat. SendWia menghapusnya setelah 30 hari, jadi ini satu-satunya salinan.
     volumes: ["media:/media"]
     networks: [dalam, coolify]
