@@ -198,26 +198,58 @@
   .table tbody tr:hover { background: var(--softer); }
 
   /* Menu samping: putih, halaman aktif biru muda seperti label kategori di website. */
-  .side-link { display: flex; align-items: center; gap: 0.75rem; min-height: 44px; padding: 0 0.8rem; border-radius: 8px; font-size: 14px; font-weight: 500; color: var(--muted); }
+  .side-link { position: relative; display: flex; align-items: center; gap: 0.75rem; min-height: 44px; padding: 0 0.8rem; border-radius: 8px; font-size: 14px; font-weight: 500; color: var(--muted); }
   .side-link svg { flex-shrink: 0; }
   .side-link:hover { background: var(--softer); color: var(--ink); }
   .side-link.active { background: var(--soft); color: var(--brand-ink); font-weight: 600; }
-  /* Menu, tombol tepinya, dan isi halaman bergeser dengan satu gerakan yang sama, jadi tepinya tidak pernah renggang. */
+  /* Menu, tombol tepinya, dan isi halaman bergeser dengan satu gerakan yang sama, jadi tepinya tidak pernah renggang.
+     Lebar kecilnya pas di tengah ikon, jadi ikonnya diam di tempat dan hanya tulisannya yang memudar. */
+  .side { --side: 15.5rem; width: var(--side); }
+  .side nav { scrollbar-width: none; }
+  .side-text { min-width: 0; white-space: nowrap; }
+  .side-logo { display: flex; align-items: center; gap: 8px; flex-shrink: 0; height: 68px; padding-left: 20px; overflow: hidden; }
+  .side-logo img { flex-shrink: 0; height: 36px; width: auto; }
+  .side-badge { position: absolute; top: 12px; right: 13px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--bad); color: var(--card); font-size: 11.5px; font-weight: 700; line-height: 20px; text-align: center; }
+  .side-status { position: relative; display: flex; align-items: center; flex-shrink: 0; height: 76px; margin: 0 12px 12px; padding: 16px; overflow: hidden; border-radius: 12px; background: linear-gradient(135deg, var(--bar-from), var(--bar-to)); color: #fff; }
+  .side-status .side-text { display: block; }
+  .side-status-icon { position: absolute; inset: 0; display: grid; place-items: center; opacity: 0; }
+  .side-status-icon i { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 99px; }
+  .side-foot { position: relative; flex-shrink: 0; height: 69px; padding: 12px; border-top: 1px solid var(--line); }
+  .side-foot > a { margin-right: 44px; }
+  .side-out { position: absolute; right: 12px; bottom: 14px; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 8px; color: var(--muted); }
+  .side-out:hover { background: var(--softer); color: var(--ink); }
   .side-handle { display: none; }
   @media (min-width: 64rem) {
-    .side { left: 0; transition: left var(--slide), visibility 0s; }
+    .side { transition: width var(--slide); }
+    .side-text { transition: opacity 0.2s 0.14s; }
+    .side-logo, .side-logo img, .side-badge, .side-status, .side-foot, .side-foot > a, .side-out { transition: padding var(--slide), height var(--slide), margin var(--slide), top var(--slide), right var(--slide), background-color 0.15s, color 0.15s; }
+    .side-status-icon { transition: opacity 0.15s; }
     .page { padding-left: 15.5rem; transition: padding-left var(--slide); }
     .side-handle { position: fixed; top: 50%; left: 15.5rem; z-index: 50; display: grid; place-items: center; width: 18px; height: 56px; margin-top: -28px; border: 1px solid var(--field); border-left: 0; border-radius: 0 10px 10px 0; background: var(--card); color: var(--ink); transition: left var(--slide), background-color 0.15s, color 0.15s; }
     /* Daerah tekan lebih lebar dari gambarnya. */
     .side-handle::before { content: ''; position: absolute; inset: -8px -4px -8px -8px; }
     .side-handle:hover { background: var(--soft); color: var(--brand-ink); }
     .side-handle svg { transition: transform var(--slide); }
-    [data-menu='tutup'] .side { left: -15.5rem; visibility: hidden; transition: left var(--slide), visibility 0s 0.4s; }
-    [data-menu='tutup'] .page { padding-left: 0; }
-    [data-menu='tutup'] .side-handle { left: 0; }
-    [data-menu='tutup'] .side-handle svg { transform: rotate(180deg); }
+
+    [data-menu='tutup'] {
+      .side { --side: 4.25rem; }
+      .side-text { opacity: 0; transition: opacity 0.12s; }
+      .side-logo { padding-left: 7px; }
+      .side-logo img { height: 30px; }
+      .side-badge { top: 3px; right: 1px; }
+      .side-status { height: 44px; padding: 5px 16px; }
+      .side-status-icon { opacity: 1; transition: opacity 0.2s 0.1s; }
+      .side-foot { height: 113px; }
+      .side-foot > a { margin-right: 0; }
+      .side-out { right: 13px; }
+      .page { padding-left: 4.25rem; }
+      .side-handle { left: 4.25rem; }
+      .side-handle svg { transform: rotate(180deg); }
+      /* Nama menu di samping ikonnya. `fixed` tanpa `top` mengikuti baris ikonnya dan tidak terpotong tepi menu. */
+      .tip:is(:hover, :focus-visible)::after { content: attr(data-tip); content: attr(data-tip) / ''; position: fixed; left: calc(4.25rem + 8px); z-index: 60; padding: 6px 11px; border-radius: 9px; background: var(--ink); color: var(--card); font-size: 13px; font-weight: 500; line-height: 20px; white-space: nowrap; pointer-events: none; animation: muncul 0.14s ease-out; }
+    }
   }
-  @media print { .side-handle { display: none; } .page { padding-left: 0; } }
+  @media print { .side-handle { display: none; } .page { padding-left: 0 !important; } }
   /* Menu bawah di HP dan tablet. */
   .with-dock { --dock: calc(68px + env(safe-area-inset-bottom)); }
   .dock-tab { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 0.2rem; padding-bottom: 0.65rem; font-size: 11.5px; font-weight: 600; color: var(--muted); -webkit-tap-highlight-color: transparent; }
@@ -235,6 +267,7 @@
 /* Layar Chat memakai seluruh ruang di samping menu. Di luar @layer supaya mengalahkan jarak bawaan halaman. */
 main:has(> .chat) { max-width: none; padding: 0 0 var(--dock); }
 @keyframes redup { to { opacity: 0.45; } }
+@keyframes muncul { from { opacity: 0; transform: translateX(-4px); } }
 @keyframes naik { from { transform: translateY(100%); } }
 @media (min-width: 64rem) { .with-dock { --dock: 0px; } }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }

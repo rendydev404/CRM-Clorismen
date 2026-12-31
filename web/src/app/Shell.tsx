@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
-import { ChevronLeft, CircleQuestionMark, LogOut, Moon, Sun } from 'lucide-react'
+import { ChevronLeft, CircleQuestionMark, LogOut, Moon, Send, Sun } from 'lucide-react'
 import { lazy, type ReactNode, Suspense, useState } from 'react'
 import { api } from '@/api/client'
 import { useMe } from '@/api/me'
@@ -31,7 +31,7 @@ function useTheme() {
   ] as const
 }
 
-/** Menu samping di layar besar. Pilihannya diingat di browser ini. */
+/** Menu samping di layar besar: lengkap, atau tinggal ikonnya. Pilihannya diingat di browser ini. */
 function useMenu() {
   const [open, setOpen] = useState(() => {
     try {
@@ -88,37 +88,53 @@ export function Shell() {
   const menu = menuOpen || tour === 'all' || tour === 'page'
   return (
     <div className={cx('shell min-h-dvh', !reading && 'with-dock')} data-menu={menu ? 'buka' : 'tutup'}>
-      <aside id="menu-samping" className="side fixed inset-y-0 z-50 hidden w-62 flex-col border-r bg-card lg:flex">
-        <Link to="/" className="flex h-[68px] shrink-0 items-center gap-2 px-5" aria-label="CRM Clorismen, ke beranda">
-          <img src="/logo.png" alt="" className="h-9 w-auto dark:hidden" />
-          <img src="/logo-putih.png" alt="" className="hidden h-9 w-auto dark:block" />
-          <span className="rounded bg-soft px-1.5 py-0.5 text-[11.5px] font-bold text-brand-ink">CRM</span>
+      <aside id="menu-samping" className="side fixed inset-y-0 left-0 z-50 hidden flex-col border-r bg-card lg:flex">
+        <Link to="/" className="side-logo" aria-label="CRM Clorismen, ke beranda">
+          <img src="/logo.png" alt="" className="dark:hidden" />
+          <img src="/logo-putih.png" alt="" className="hidden dark:block" />
+          <span className="side-text rounded bg-soft px-1.5 py-0.5 text-[11.5px] font-bold text-brand-ink">CRM</span>
         </Link>
-        <nav aria-label="Menu utama" data-tour="menu" className="grid flex-1 content-start gap-1 overflow-y-auto px-3 py-2">
+        <nav aria-label="Menu utama" data-tour="menu" className="grid flex-1 grid-cols-1 content-start gap-1 overflow-x-hidden overflow-y-auto px-3 py-2">
           {MENU.filter((m) => !m.admin || me.role === 'admin').map((m) => (
-            <Link key={m.to} to={m.to} className="side-link" activeOptions={{ exact: m.to === '/', includeSearch: false }}>
+            <Link key={m.to} to={m.to} className="side-link tip" data-tip={m.label} activeOptions={{ exact: m.to === '/', includeSearch: false }}>
               <m.icon size={19} strokeWidth={1.9} />
-              {m.label}
+              <span className="side-text">{m.label}</span>
               {!!badge[m.to]?.[0] && (
-                <span className="num ml-auto rounded-full bg-(--bad) px-1.5 text-[11.5px] font-bold text-(--card)" title={`${angka(badge[m.to]![0])} ${badge[m.to]![1]}`}>
+                <span className="side-badge num" title={`${angka(badge[m.to]![0])} ${badge[m.to]![1]}`}>
                   {angka(badge[m.to]![0])}
                 </span>
               )}
             </Link>
           ))}
         </nav>
-        {sending && <div className="mx-3 mb-3">{sending}</div>}
-        <div className="flex items-center gap-1 border-t p-3">
-          <Link to="/profil" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg p-1.5 hover:bg-(--softer)" activeProps={{ className: 'bg-soft' }}>
-            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-soft text-[13px] font-bold text-brand-ink">{me.name.slice(0, 1).toUpperCase()}</span>
-            <span className="truncate text-[13.5px] font-semibold">{me.name}</span>
+        {n && (
+          <Link to="/whatsapp" className="side-status tip" data-tip={`${status}, ${angka(n.wa.today)} terkirim hari ini`}>
+            <span className="side-text">
+              <span className="flex items-center gap-2 font-semibold">
+                <i className={cx('size-2 rounded-full', n.wa_enabled ? 'bg-[#8df0b8]' : 'bg-white/50')} />
+                {status}
+              </span>
+              <span className="num mt-0.5 block text-[13px] text-white/90">
+                {angka(n.wa.today)} terkirim hari ini, {angka(n.wa.scheduled)} menunggu
+              </span>
+            </span>
+            <span className="side-status-icon" aria-hidden>
+              <Send size={17} strokeWidth={1.9} />
+              <i className={n.wa_enabled ? 'bg-[#8df0b8]' : 'bg-[#c3d3de]'} />
+            </span>
           </Link>
-          <button type="button" disabled={logout.isPending} onClick={() => logout.mutate()} aria-label="Keluar" title="Keluar" className="grid size-10 place-items-center rounded-lg text-muted hover:bg-(--softer) hover:text-ink">
+        )}
+        <div className="side-foot">
+          <Link to="/profil" className="tip flex h-11 items-center gap-2.5 rounded-lg p-1.5 hover:bg-(--softer)" data-tip={me.name} activeProps={{ className: 'bg-soft' }}>
+            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-soft text-[13px] font-bold text-brand-ink">{me.name.slice(0, 1).toUpperCase()}</span>
+            <span className="side-text truncate text-[13.5px] font-semibold">{me.name}</span>
+          </Link>
+          <button type="button" disabled={logout.isPending} onClick={() => logout.mutate()} aria-label="Keluar" title={menu ? 'Keluar' : undefined} data-tip="Keluar" className="side-out tip">
             <LogOut size={18} />
           </button>
         </div>
       </aside>
-      <button type="button" onClick={toggleMenu} aria-expanded={menu} aria-controls="menu-samping" aria-label={menu ? 'Sembunyikan menu' : 'Tampilkan menu'} title={menu ? 'Sembunyikan menu' : 'Tampilkan menu'} className="side-handle">
+      <button type="button" onClick={toggleMenu} aria-expanded={menu} aria-controls="menu-samping" aria-label={menu ? 'Kecilkan menu' : 'Lebarkan menu'} title={menu ? 'Kecilkan menu' : 'Lebarkan menu'} className="side-handle">
         <ChevronLeft size={15} strokeWidth={2.4} aria-hidden />
       </button>
 
