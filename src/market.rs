@@ -46,7 +46,38 @@ struct Message {
     image: Option<String>,
     video: Option<String>,
     order: Option<String>,
+    #[serde(default)]
+    card: Option<MarketCard>,
     at: DateTime<Utc>,
+}
+/// Isinya sudah dilengkapi ERP; CRM hanya menampilkan.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MarketCard {
+    /// "pesanan" | "produk" | "voucher" | "info" (kabar sistem, bukan gelembung)
+    pub kind: String,
+    pub title: String,
+    /// Nomor pesanan atau kode voucher.
+    pub r#ref: Option<String>,
+    pub status: Option<String>,
+    /// Warna status: "ok" | "warn" | "bad" | "info" | "plain"
+    pub tone: Option<String>,
+    pub items: Vec<MarketItem>,
+    pub total: Option<i64>,
+    pub lines: Vec<String>,
+    /// Halaman produknya di marketplace.
+    pub link: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MarketItem {
+    pub name: String,
+    pub variant: Option<String>,
+    pub image: Option<String>,
+    pub qty: i64,
+    pub price: Option<i64>,
+    /// Harga sebelum diskon.
+    pub was: Option<i64>,
 }
 #[derive(Debug, Deserialize)]
 struct Thread {
@@ -173,17 +204,22 @@ pub async fn thread(st: &AppState, id: i64) -> ApiResult<ChatThread> {
     let t: Thread = call(st, Method::GET, &format!("/{id}"), None).await?;
     save(&st.db, &t.chat).await?;
     let messages = t.messages.into_iter().enumerate().map(|(i, m)| {
-        let media = match m.r#type.as_str() { "gambar" => media("image", m.image), "video" => media("video", m.video), _ => None };
-        let card = match m.r#type.as_str() {
+        let media = match m.r#type.as_str() { "gambar" => media("image", m.image), "video" => media("video", m.video), "stiker" if m.image.is_some() => media("sticker", m.image), _ => None };
+        // Tulisan pengganti, hanya bila kartunya tidak ada.
+        let label = match m.r#type.as_str() {
             "produk" => "[Kartu produk]".into(),
             "pesanan" => m.order.map_or_else(|| "[Kartu pesanan]".into(), |o| format!("[Kartu pesanan {o}]")),
-            "stiker" => "[Stiker]".into(),
+            "stiker" if media.is_none() => "[Stiker]".into(),
             "lain" => "[Pesan ini hanya bisa dibuka di aplikasinya]".into(),
             _ => String::new(),
         };
+        let card = m.card.map(|mut c| {
+            c.link = c.link.filter(|u| u.starts_with("https://"));
+            c
+        });
         let auto = m.by == "auto";
         // Id di marketplace terlalu panjang untuk angka di browser; urutannya sudah cukup.
-        ChatMessage { id: i as i64 + 1, by: if auto { "ai".into() } else { m.by }, text: if m.text.is_empty() { card } else { m.text }, error: None, status: None, template: auto, at: m.at, media, quoted: m.quoted }
+        ChatMessage { id: i as i64 + 1, by: if auto { "ai".into() } else { m.by }, text: if m.text.is_empty() && card.is_none() { label } else { m.text }, error: None, status: None, template: auto, at: m.at, media, quoted: m.quoted, card }
     }).collect::<Vec<_>>();
     let replied = messages.iter().any(|m| m.by == "customer");
     Ok(ChatThread { chat: row(&st.db, id).await?, customer: None, messages, more: false, reply_until: t.reply_until, replied })

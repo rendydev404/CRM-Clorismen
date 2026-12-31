@@ -53,7 +53,7 @@ pub fn app(st: AppState) -> Router {
         .layer(set(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(set(header::X_FRAME_OPTIONS, "DENY"))
         .layer(set(header::REFERRER_POLICY, "same-origin"))
-        .layer(set(header::CONTENT_SECURITY_POLICY, "default-src 'self'; img-src 'self' data: https://cf.shopee.co.id https://img.sp.mms.shopee.sg https://chat-im.tokopedia.com https://*.ibyteimg.com https://*.tiktokcdn.com; media-src 'self' https://*.vod.susercontent.com https://*.tiktokcdn.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"))
+        .layer(set(header::CONTENT_SECURITY_POLICY, "default-src 'self'; img-src 'self' data: https://cf.shopee.co.id https://deo.shopeemobile.com https://img.sp.mms.shopee.sg https://chat-im.tokopedia.com https://*.ibyteimg.com https://*.tiktokcdn.com; media-src 'self' https://*.vod.susercontent.com https://*.tiktokcdn.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"))
         .layer(CatchPanicLayer::new())
         // Log hanya memuat metode dan jalur, tanpa isi kotak pencarian.
         .layer(TraceLayer::new_for_http().make_span_with(|r: &axum::http::Request<axum::body::Body>| tracing::info_span!("http", m = %r.method(), p = r.uri().path())))

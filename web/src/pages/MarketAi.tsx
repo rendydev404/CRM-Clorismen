@@ -72,7 +72,7 @@ export default function MarketAi({ onClose }: { onClose: () => void }) {
               {(p) => <Input {...p} value={testers} maxLength={1000} onChange={(e) => setTyped(e.target.value)} />}
             </Field>
             <p className="text-[13px] text-muted">
-              Mati: AI hanya belajar dari balasan admin. Uji: hanya membalas akun di atas. Otomatis: membalas semua pembeli. Matikan chatbot bawaan TikTok di Seller Center saat memakai Otomatis, karena yang sudah dijawab chatbot itu tidak dijawab lagi.
+              Mati: AI hanya belajar dari balasan admin. Uji: hanya membalas akun di atas. Otomatis: membalas semua pembeli. Chatbot bawaan TikTok di Seller Center harus mati saat memakai Otomatis, supaya pembeli tidak menerima dua jawaban.
             </p>
           </section>
           <section className="border-t pt-4">

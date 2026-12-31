@@ -15,6 +15,7 @@ import { chatRoute } from '@/router'
 import { Button, Chip, cx, Empty, ErrorBox, Skeleton, Textarea } from '@/ui'
 import { Logo, SHOP } from '@/ui/Logo'
 import { Search } from '@/ui/Search'
+import { Card, Info } from './ChatCard'
 import { Media } from './ChatMedia'
 
 /** Dimuat hanya saat aturan sebuah kontak dibuka. */
@@ -124,7 +125,7 @@ export default function Chat() {
                       <Tick status={r.last_status} bare />
                       <span className="min-w-0 flex-1 truncate text-[13px] text-muted">
                         {WHO[r.last_by] && <span className={cx(r.last_by === 'admin' && 'font-semibold text-brand-ink')}>{WHO[r.last_by]}: </span>}
-                        {r.snippet.replace(/^\[(Lampiran media|Foto|Stiker|Video|Dokumen|Pesan suara)\]/, '$1')}
+                        {r.snippet.replace(r.id < 0 ? /^\[([^\]]+)\]/ : /^\[(Lampiran media|Foto|Stiker|Video|Dokumen|Pesan suara)\]/, '$1')}
                       </span>
                       {r.waiting ? <Chip tone="warn">Perlu dibalas</Chip> : r.ai_silent ? <Chip>Tanpa AI</Chip> : r.ai !== 'on' && <Chip>{r.id < 0 ? 'Oleh admin' : 'AI dijeda'}</Chip>}
                     </span>
@@ -240,11 +241,16 @@ function Thread({ id }: { id: number }) {
             return (
               <Fragment key={`${m.by}${m.id}`}>
                 {(!prev || isoDate(prev.at) !== day) && <p className="my-2 justify-self-center rounded-full bg-card px-3 py-1 text-[12.5px] font-medium text-muted">{day === today() ? 'Hari ini' : tgl(day)}</p>}
-                <Bubble m={m} market={market} />
+                {m.card?.kind === 'info' ? (
+                  // Kabar yang sama berturut-turut cukup sekali.
+                  prev?.card?.title !== m.card.title && <Info text={m.card.title} at={m.at} />
+                ) : (
+                  <Bubble m={m} market={market} />
+                )}
               </Fragment>
             )
           })}
-          {reply.isPending && <Bubble m={{ id: 0, by: 'admin', text: reply.variables, error: null, status: null, template: false, at: new Date(reply.submittedAt).toISOString(), media: null, quoted: null }} sending />}
+          {reply.isPending && <Bubble m={{ id: 0, by: 'admin', text: reply.variables, error: null, status: null, template: false, at: new Date(reply.submittedAt).toISOString(), media: null, quoted: null, card: null }} sending />}
         </div>
       </div>
       <Composer id={id} shop={d.chat.shop} until={d.reply_until} replied={d.replied} ai={d.chat.ai_silent ? 'silent' : d.chat.ai} busy={reply.isPending} send={(text, failed) => reply.mutate(text, { onError: failed })} />
@@ -255,6 +261,7 @@ function Thread({ id }: { id: number }) {
 function Bubble({ m, market, sending }: { m: ChatMessage; market?: boolean; sending?: boolean }) {
   const mine = m.by !== 'customer'
   const admin = m.by === 'admin'
+  const bare = market && m.media?.kind === 'sticker' && m.media.state === 'ready' // seperti di Shopee dan TikTok: stiker tanpa gelembung
   return (
     <div className={cx('max-w-[85%] sm:max-w-[72%]', mine ? 'justify-self-end' : 'justify-self-start')}>
       {admin ? (
@@ -264,11 +271,12 @@ function Bubble({ m, market, sending }: { m: ChatMessage; market?: boolean; send
       ) : (
         mine && <p className="mb-0.5 text-right text-[12px] font-semibold text-muted">{m.by === 'ai' && m.template ? 'Pesan otomatis' : market ? 'AI' : LABEL[m.by]}</p>
       )}
-      <div className={cx('rounded-xl', m.media ? 'p-1.5' : 'px-3.5 py-2', mine ? 'rounded-br-sm' : 'rounded-bl-sm', admin ? 'by-admin' : mine ? 'bg-soft' : 'bg-card', sending && 'opacity-60')}>
+      <div className={cx('rounded-xl', m.media || m.card ? 'p-1.5' : 'px-3.5 py-2', mine ? 'rounded-br-sm' : 'rounded-bl-sm', bare ? '' : admin ? 'by-admin' : mine ? 'bg-soft' : 'bg-card', sending && 'opacity-60')}>
         {m.quoted && <p className="mb-1 border-l-2 border-current pl-2 text-[12.5px] opacity-70 [overflow-wrap:anywhere]">{m.quoted}</p>}
         {m.media && <Media m={m.media} />}
+        {m.card && <Card c={m.card} />}
         {m.text && <p className={cx('whitespace-pre-line [overflow-wrap:anywhere]', m.media && 'w-0 min-w-full px-2 pt-1.5')}>{linked(m.text)}</p>}
-        <p className={cx('num mt-0.5 flex items-center justify-end gap-2 text-[11.5px] text-muted', m.media && 'px-2 pb-0.5')}>
+        <p className={cx('num mt-0.5 flex items-center justify-end gap-2 text-[11.5px] text-muted', (m.media || m.card) && 'px-2 pb-0.5')}>
           {sending ? 'Mengirim…' : jam(m.at)}
           <Tick status={m.status} />
         </p>

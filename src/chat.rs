@@ -353,6 +353,9 @@ pub struct ChatMessage {
     /// Pesan yang dibalas (Shopee).
     #[sqlx(default)]
     pub quoted: Option<String>,
+    /// Kartu pesanan, produk, voucher, atau kabar sistem (Shopee dan TikTok).
+    #[sqlx(skip)]
+    pub card: Option<crate::market::MarketCard>,
 }
 #[derive(Debug, Serialize, sqlx::FromRow, TS)]
 #[ts(export)]
