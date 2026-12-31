@@ -12,6 +12,8 @@ pub struct Config {
     pub erp_url: Option<String>,
     /// Rahasia webhook ERP: ERP mengabari saat pesanan berubah. Kosong = ERP diperiksa tiap menit.
     pub erp_webhook_secret: Option<String>,
+    /// Alamat ERP untuk chat Shopee dan TikTok, misalnya https://erp.contoh.id. Permintaannya ditandatangani dengan rahasia webhook ERP.
+    pub erp_api: Option<String>,
     /// Tempat salinan foto, video, dan dokumen dari chat.
     pub media_dir: std::path::PathBuf,
 }
@@ -75,6 +77,7 @@ impl Config {
             },
             erp_url: opt("ERP_DATABASE_URL"),
             erp_webhook_secret: opt("ERP_WEBHOOK_SECRET"),
+            erp_api: opt("ERP_API_URL").map(|u| u.trim_end_matches('/').to_string()),
             media_dir: opt("MEDIA_DIR").unwrap_or_else(|| ".media".into()).into(),
         })
     }
@@ -90,6 +93,7 @@ impl Config {
             chat: None,
             erp_url: None,
             erp_webhook_secret: Some("rahasia-erp".into()),
+            erp_api: None,
             media_dir: std::env::temp_dir().join(format!("crm-uji-media-{}", uuid::Uuid::new_v4().simple())),
         }
     }

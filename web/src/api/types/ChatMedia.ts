@@ -8,4 +8,8 @@ kind: string,
 /**
  * "ready" | "loading" (sedang disalin) | "gone" (berkasnya tidak ada di SendWia)
  */
-state: string, mime: string, size: number, width: number | null, height: number | null, };
+state: string, mime: string, size: number, width: number | null, height: number | null, 
+/**
+ * Alamat asli di marketplace. null = berkasnya disimpan di CRM (/media/{id}).
+ */
+url: string | null, };

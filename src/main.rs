@@ -1,4 +1,4 @@
-use crm::{MIGRATOR, app, auth, chat, config, erp, media, state::AppState, wa};
+use crm::{MIGRATOR, app, auth, chat, config, erp, market, media, state::AppState, wa};
 use std::net::SocketAddr;
 
 fn main() -> anyhow::Result<()> {
@@ -25,6 +25,7 @@ async fn run() -> anyhow::Result<()> {
     tokio::spawn(wa::worker(st.clone()));
     tokio::spawn(chat::worker(st.clone()));
     tokio::spawn(erp::worker(st.clone()));
+    tokio::spawn(market::worker(st.clone()));
     tokio::spawn(media::worker(st.clone()));
     let bind = st.cfg.bind.clone();
     let listener = tokio::net::TcpListener::bind(&bind).await?;

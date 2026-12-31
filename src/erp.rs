@@ -269,6 +269,10 @@ async fn webhook(State(st): State<AppState>, headers: HeaderMap, body: Bytes) ->
         return Err(AppError::Forbidden);
     }
     let j: serde_json::Value = serde_json::from_slice(&body).map_err(|_| AppError::bad("Isi webhook bukan JSON."))?;
+    if j["type"] == "chats.changed" {
+        st.market_wake.notify_one();
+        return Ok(StatusCode::NO_CONTENT);
+    }
     if j["type"] == "orders.deleted" {
         st.erp_deleted.store(true, Ordering::Relaxed);
     }

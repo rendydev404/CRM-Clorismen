@@ -10,20 +10,20 @@ const size = (n: number) => (n >= 1e6 ? `${(n / 1e6).toLocaleString('id-ID', { m
 export function Media({ m }: { m: ChatMedia }) {
   const [broken, setBroken] = useState(false)
   const [open, setOpen] = useState(false)
-  const src = `/media/${m.id}`
+  const src = m.url ?? `/media/${m.id}`
   const name = NAME[m.kind] ?? 'Berkas'
   if (m.state !== 'ready' || broken)
     return (
       <p className="flex items-center gap-2 px-2 py-1.5 text-[13.5px]">
         {m.state === 'loading' ? <LoaderCircle size={17} className="animate-spin" aria-hidden /> : <ImageOff size={17} aria-hidden className="shrink-0" />}
-        {m.state === 'loading' ? `${name} sedang diambil` : m.state === 'gone' ? `${name} ini tidak tersimpan di server. Lihat di WhatsApp HP.` : `${name} belum bisa dimuat. Muat ulang halaman ini.`}
+        {m.state === 'loading' ? `${name} sedang diambil` : m.state === 'gone' ? `${name} ini tidak tersimpan di server. Lihat di aplikasinya.` : `${name} belum bisa dimuat. Muat ulang halaman ini.`}
       </p>
     )
   if (m.kind === 'image' || m.kind === 'sticker') {
     // Tempatnya sudah pas sebelum gambarnya datang, jadi isi chat tidak melompat.
     const [w, h] = [m.width ?? 240, m.height ?? 240]
     const scale = Math.min(...(m.kind === 'sticker' ? [128 / w, 128 / h] : [280 / w, 340 / h, 1]))
-    const img = <img src={src} alt={name} loading="lazy" decoding="async" onError={() => setBroken(true)} style={{ width: Math.round(w * scale), aspectRatio: `${w} / ${h}` }} className={cx('max-w-full object-cover', m.kind === 'image' && 'rounded-lg bg-black/10')} />
+    const img = <img src={src} alt={name} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setBroken(true)} style={{ width: Math.round(w * scale), aspectRatio: `${w} / ${h}` }} className={cx('max-w-full object-cover', m.kind === 'image' && 'rounded-lg bg-black/10')} />
     if (m.kind === 'sticker') return img
     return (
       <>
@@ -62,7 +62,7 @@ function Viewer({ src, onClose }: { src: string; onClose: () => void }) {
   const btn = 'grid size-11 place-items-center rounded-full bg-black/60 text-white hover:bg-black/80'
   return (
     <dialog ref={ref} aria-label="Foto" onCancel={(e) => (e.preventDefault(), onClose())} onClick={(e) => e.target === e.currentTarget && onClose()} className="m-auto max-h-none max-w-none bg-transparent p-0 backdrop:bg-black/80">
-      <img src={src} alt="Foto dari chat" className="max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] rounded-lg object-contain" />
+      <img src={src} alt="Foto dari chat" referrerPolicy="no-referrer" className="max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] rounded-lg object-contain" />
       <div className="fixed top-3 right-3 flex gap-2">
         <a href={src} download aria-label="Unduh foto" className={btn}>
           <Download size={19} />

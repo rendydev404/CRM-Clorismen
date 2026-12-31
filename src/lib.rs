@@ -10,6 +10,7 @@ pub mod error;
 pub mod home;
 pub mod imports;
 pub mod live;
+pub mod market;
 pub mod media;
 pub mod outbox;
 pub mod period;
@@ -36,7 +37,7 @@ async fn health(State(st): State<AppState>) -> Result<&'static str, StatusCode> 
 pub fn app(st: AppState) -> Router {
     let set = |name, value| SetResponseHeaderLayer::if_not_present(name, HeaderValue::from_static(value));
     let api = Router::new()
-        .merge(auth::router()).merge(home::router()).merge(customers::router()).merge(imports::router()).merge(wa::router()).merge(templates::router()).merge(chat::router()).merge(contacts::router()).merge(rules::router()).merge(erp::router()).merge(search::router()).merge(live::router())
+        .merge(auth::router()).merge(home::router()).merge(customers::router()).merge(imports::router()).merge(wa::router()).merge(templates::router()).merge(chat::router()).merge(contacts::router()).merge(rules::router()).merge(erp::router()).merge(search::router()).merge(live::router()).merge(market::router())
         .fallback(|| async { error::AppError::NotFound })
         .layer(middleware::from_fn(auth::same_site))
         .layer(DefaultBodyLimit::max(2 << 20))
@@ -52,7 +53,7 @@ pub fn app(st: AppState) -> Router {
         .layer(set(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(set(header::X_FRAME_OPTIONS, "DENY"))
         .layer(set(header::REFERRER_POLICY, "same-origin"))
-        .layer(set(header::CONTENT_SECURITY_POLICY, "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"))
+        .layer(set(header::CONTENT_SECURITY_POLICY, "default-src 'self'; img-src 'self' data: https://cf.shopee.co.id https://img.sp.mms.shopee.sg https://chat-im.tokopedia.com https://*.ibyteimg.com https://*.tiktokcdn.com; media-src 'self' https://*.vod.susercontent.com https://*.tiktokcdn.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"))
         .layer(CatchPanicLayer::new())
         // Log hanya memuat metode dan jalur, tanpa isi kotak pencarian.
         .layer(TraceLayer::new_for_http().make_span_with(|r: &axum::http::Request<axum::body::Body>| tracing::info_span!("http", m = %r.method(), p = r.uri().path())))

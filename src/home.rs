@@ -37,7 +37,7 @@ async fn now(_: User, State(st): State<AppState>) -> ApiResult<Json<Now>> {
     let customers = sqlx::query_scalar("select count(*) from customers").fetch_one(db);
     let last = sqlx::query_as("select channel, file_name, created_at, current_date - created_at::date as days from imports where status = 'applied' order by id desc limit 1").fetch_optional(db);
     let greet = sqlx::query_as(AssertSqlSafe(format!("select {COLS} from customers c left join lateral (select * from wa_messages m where m.customer_id = c.id order by m.id desc limit 1) w on true where {GREET} and not c.opted_out order by c.total_spent desc, c.id desc limit 6"))).fetch_all(db);
-    let (customers, wa, s, last_import, greet, chat_waiting, ready) = tokio::try_join!(customers, wa::counts(db), wa::settings(db), last, greet, chat::waiting(db), rules::ready(db))?;
+    let (customers, wa, s, last_import, greet, chat_waiting, ready) = tokio::try_join!(customers, wa::counts(db), wa::settings(db), last, greet, chat::all_waiting(db), rules::ready(db))?;
     Ok(Json(Now { customers, wa, wa_enabled: s.enabled, wa_connected: st.cfg.wa.is_some(), wa_ready: !ready.is_empty(), wa_paused: s.paused_reason, last_import, chat_waiting, greet }))
 }
 

@@ -17,4 +17,8 @@ template: boolean, at: string,
 /**
  * Foto, video, suara, atau dokumennya. `text` lalu hanya tulisan yang menyertainya.
  */
-media: ChatMedia | null, };
+media: ChatMedia | null, 
+/**
+ * Pesan yang dibalas (Shopee).
+ */
+quoted: string | null, };

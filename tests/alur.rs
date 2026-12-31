@@ -1160,3 +1160,137 @@ async fn ucapan_penutup_bukan_perlu_dibalas(pool: PgPool) {
     db.lock().unwrap()[0]["m"].as_array_mut().unwrap().push(m("3", "pelanggan", "eh ongkirnya berapa", 300));
     assert_eq!(waiting().await, (1, 1));
 }
+
+/// ERP tiruan: memeriksa tanda tangan seperti aslinya, menyimpan satu chat Shopee dan satu chat TikTok toko 2.
+async fn erp_api() -> (String, std::sync::Arc<std::sync::Mutex<Value>>) {
+    use axum::{extract::{Request, State}, response::IntoResponse};
+    type Db = std::sync::Arc<std::sync::Mutex<Value>>;
+    let now = chrono::Utc::now();
+    let ago = |m: i64| (now - chrono::TimeDelta::minutes(m)).to_rfc3339();
+    let db: Db = std::sync::Arc::new(std::sync::Mutex::new(json!({"calls": [], "down": false, "ai": {"shops": [{"key": "shopee", "mode": "mati", "connected": true}], "testers": "", "model": "CRM-CLORISMEN", "answered": 0, "handed": 0, "seconds": 0.0, "good": 0, "fixed": 0, "from_admin": 5, "from_ai": 0, "guide": "", "guide_at": null},
+        "rows": [
+            {"id": 7, "shop": "shopee", "name": "budi.s", "ai": false, "reason": "Komplain barang rusak", "waiting": true, "snippet": "mohon maaf ya kak", "last_by": "ai", "last_at": ago(3), "changed": 1000},
+            {"id": 8, "shop": "tiktok2", "name": "Fajar", "ai": true, "reason": null, "waiting": false, "snippet": "makasih", "last_by": "customer", "last_at": ago(90), "changed": 2000}],
+        "messages": [
+            {"by": "auto", "type": "teks", "text": "Selamat datang", "quoted": null, "image": null, "video": null, "order": null, "at": ago(9)},
+            {"by": "customer", "type": "pesanan", "text": "", "quoted": null, "image": null, "video": null, "order": "2612AB", "at": ago(8)},
+            {"by": "customer", "type": "gambar", "text": "", "quoted": null, "image": "https://cf.shopee.co.id/file/x", "video": null, "order": null, "at": ago(7)},
+            {"by": "customer", "type": "teks", "text": "pecah kak", "quoted": "sudah dikirim ya", "image": null, "video": null, "order": null, "at": ago(6)},
+            {"by": "ai", "type": "teks", "text": "mohon maaf ya kak", "quoted": null, "image": null, "video": null, "order": null, "at": ago(3)}]})));
+    async fn answer(State(db): State<Db>, req: Request) -> axum::response::Response {
+        let (parts, body) = req.into_parts();
+        let body = axum::body::to_bytes(body, 1 << 20).await.unwrap();
+        let (path, method) = (parts.uri.to_string(), parts.method.to_string());
+        let sign = parts.headers["x-crm-signature"].to_str().unwrap().to_string();
+        let t = sign.split(',').next().unwrap().trim_start_matches("t=");
+        let mut m = Hmac::<sha2::Sha256>::new_from_slice(b"rahasia-erp").unwrap();
+        m.update(format!("{t}.{method} {path}\n{}", String::from_utf8_lossy(&body)).as_bytes());
+        if sign != format!("t={t},v1={}", hex::encode(m.finalize().into_bytes())) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        let input: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let mut db = db.lock().unwrap();
+        db["calls"].as_array_mut().unwrap().push(json!(format!("{method} {path}")));
+        if db["down"] == true {
+            return (StatusCode::BAD_GATEWAY, axum::Json(json!({"message": "Ditolak Shopee. Pembeli sudah lama diam."}))).into_response();
+        }
+        let path = path.trim_start_matches("/api/crm/chat").to_string();
+        if path.starts_with('?') {
+            let at: i64 = path.split(['=', '&']).nth(1).unwrap().parse().unwrap();
+            let rows: Vec<Value> = db["rows"].as_array().unwrap().iter().filter(|r| r["changed"].as_i64().unwrap() >= at).cloned().collect();
+            return axum::Json(json!({"rows": rows, "more": false})).into_response();
+        }
+        if path == "/ai" {
+            if method == "PUT" {
+                db["ai"]["shops"][0]["mode"] = input["mode"].clone();
+                db["ai"]["testers"] = input["testers"].clone();
+            }
+            return axum::Json(db["ai"].clone()).into_response();
+        }
+        if path == "/7" {
+            return axum::Json(json!({"chat": db["rows"][0], "messages": db["messages"], "reply_until": (chrono::Utc::now() + chrono::TimeDelta::days(6)).to_rfc3339()})).into_response();
+        }
+        let r = &mut db["rows"][0];
+        r["waiting"] = json!(false);
+        r["ai"] = json!(input["on"] == true);
+        if path == "/7/reply" {
+            (r["last_by"], r["snippet"]) = (json!("admin"), input["text"].clone());
+        }
+        axum::Json(r.clone()).into_response()
+    }
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let app = Router::new().fallback(answer).with_state(db.clone());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    (base, db)
+}
+
+#[sqlx::test]
+async fn chat_shopee_dan_tiktok_ditarik_dari_erp(pool: PgPool) {
+    let (base, db) = erp_api().await;
+    let u = Uji::new(pool, Config { erp_api: Some(base), ..Config::for_test() }).await;
+    // Satu chat WhatsApp di antaranya: ketiganya tampil dalam satu daftar menurut waktu.
+    sqlx::query("insert into chats (phone_key, phone, name, remote_id, snippet, last_by, last_at, customer_at) values ('85700001111', '6285700001111', 'Dewi', 1, 'halo', 'customer', now() - interval '30 minutes', now() - interval '30 minutes')").execute(&u.st.db).await.unwrap();
+    assert_eq!(crm::market::pull(&u.st).await.unwrap(), 2);
+    assert_eq!(crm::market::pull(&u.st).await.unwrap(), 0, "yang tidak berubah tidak ditulis ulang");
+    let names = |v: &Value| v["rows"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let all = u.get("/chats").await;
+    assert_eq!((names(&all), &all["waiting"]), (vec!["budi.s".into(), "Dewi".into(), "Fajar".into()], &json!(2)));
+    assert_eq!((&all["rows"][0]["id"], &all["rows"][0]["shop"], &all["rows"][0]["waiting"], &all["rows"][1]["shop"]), (&json!(-7), &json!("shopee"), &json!(true), &json!("whatsapp")));
+    assert_eq!(names(&u.get("/chats?shop=whatsapp").await), ["Dewi"]);
+    assert_eq!(names(&u.get("/chats?shop=shopee").await), ["budi.s"]);
+    assert_eq!(names(&u.get("/chats?shop=tiktok").await), ["Fajar"]);
+    assert_eq!(names(&u.get("/chats?waiting=true").await), ["budi.s", "Dewi"]);
+    assert_eq!(names(&u.get("/chats?q=FAJ").await), ["Fajar"]);
+    assert_eq!(u.get("/home/now").await["chat_waiting"], 2);
+
+    let t = u.get("/chats/-7").await;
+    let m = t["messages"].as_array().unwrap();
+    assert_eq!((&t["chat"]["reason"], m.len(), &m[0]["template"], &m[1]["text"]), (&json!("Komplain barang rusak"), 5, &json!(true), &json!("[Kartu pesanan 2612AB]")));
+    assert_eq!((&m[2]["media"]["url"], &m[3]["quoted"], &m[4]["by"]), (&json!("https://cf.shopee.co.id/file/x"), &json!("sudah dikirim ya"), &json!("ai")));
+
+    assert_eq!(u.call("POST", "/chats/-7/reply", json!({"text": "x".repeat(601)})).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(u.call("POST", "/chats/-7/reply", json!({"text": "kami kirim ulang ya kak"})).await.0, StatusCode::NO_CONTENT);
+    let r = &u.get("/chats?shop=shopee").await["rows"][0];
+    assert_eq!((&r["last_by"], &r["waiting"], &r["ai"], &r["snippet"]), (&json!("admin"), &json!(false), &json!("paused"), &json!("kami kirim ulang ya kak")));
+    assert_eq!(u.call("PUT", "/chats/-7/ai", json!({"on": true})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(u.get("/chats?shop=shopee").await["rows"][0]["ai"], "on");
+
+    // ERP menolak: alasannya sampai ke admin, daftar yang tersimpan tetap tampil.
+    db.lock().unwrap()["down"] = json!(true);
+    let (s, v) = u.call("POST", "/chats/-7/reply", json!({"text": "halo"})).await;
+    assert_eq!((s, &v["message"]), (StatusCode::BAD_REQUEST, &json!("Ditolak Shopee. Pembeli sudah lama diam.")));
+    assert_eq!(names(&u.get("/chats?shop=shopee").await), ["budi.s"]);
+}
+
+#[sqlx::test]
+async fn chat_marketplace_ditarik_saat_dikabari_dan_pengaturannya_khusus_admin(pool: PgPool) {
+    let (base, db) = erp_api().await;
+    let u = Uji::new(pool, Config { erp_api: Some(base), ..Config::for_test() }).await;
+    let worker = tokio::spawn(crm::market::worker(u.st.clone()));
+    while u.count("select count(*) from market_chats").await < 2 { tokio::time::sleep(std::time::Duration::from_millis(20)).await; }
+    let calls = || db.lock().unwrap()["calls"].as_array().unwrap().len();
+    let before = calls();
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert_eq!(calls(), before, "tanpa kabar tidak bertanya ke ERP");
+    let mut k = Kabar::open(&u).await;
+    assert_eq!(k.next().await.as_deref(), Some("live"));
+    { let mut d = db.lock().unwrap(); d["rows"][1]["snippet"] = json!("ready kak?"); d["rows"][1]["changed"] = json!(9000); }
+    let body = r#"{"type":"chats.changed"}"#;
+    let t = chrono::Utc::now().timestamp();
+    let mut m = Hmac::<sha2::Sha256>::new_from_slice(b"rahasia-erp").unwrap();
+    m.update(format!("{t}.{body}").as_bytes());
+    let r = Request::builder().method("POST").uri("/api/webhooks/erp").header("x-erp-signature", format!("t={t},v1={}", hex::encode(m.finalize().into_bytes()))).body(Body::from(body)).unwrap();
+    assert_eq!(u.app.clone().oneshot(r).await.unwrap().status(), StatusCode::NO_CONTENT);
+    assert_eq!(k.next().await.as_deref(), Some("chat"));
+    assert_eq!(u.get("/chats?shop=tiktok").await["rows"][0]["snippet"], "ready kak?");
+
+    assert_eq!(u.get("/market/ai").await["from_admin"], 5);
+    let (s, v) = u.call("PUT", "/market/ai", json!({"shop": "shopee", "mode": "uji", "testers": "saya"})).await;
+    assert_eq!((s, &v["shops"][0]["mode"], &v["testers"]), (StatusCode::OK, &json!("uji"), &json!("saya")));
+    let cs = u.login("cs@uji.test").await;
+    assert_eq!(send(&u.app, "GET", "/market/ai", &cs, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(send(&u.app, "PUT", "/market/ai", &cs, Some(json!({"shop": "shopee", "mode": "mati", "testers": ""}))).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(send(&u.app, "GET", "/chats/-7", &cs, None).await.0, StatusCode::OK);
+    worker.abort();
+}

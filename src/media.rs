@@ -34,6 +34,9 @@ pub struct ChatMedia {
     pub size: i64,
     pub width: Option<i32>,
     pub height: Option<i32>,
+    /// Alamat asli di marketplace. null = berkasnya disimpan di CRM (/media/{id}).
+    #[serde(default)]
+    pub url: Option<String>,
 }
 /// `ChatMedia` sebagai JSON dari baris `d` tabel chat_media.
 pub const JSON: &str = "case when d.id is not null then json_build_object('id', d.id, 'kind', d.kind, 'state', case when d.file is not null then 'ready' when d.gone then 'gone' else 'loading' end, 'mime', d.mime, 'size', d.size, 'width', d.width, 'height', d.height) end";
@@ -47,7 +50,7 @@ pub fn lost(text: &str, at: DateTime<Utc>) -> Option<ChatMedia> {
     }
     let kind = match text.trim_matches(['[', ']', ' ']).to_lowercase().as_str() { "foto" | "gambar" | "image" => "image", "stiker" | "sticker" => "sticker", "video" => "video", "pesan suara" | "suara" | "audio" => "audio", "dokumen" | "document" => "document", _ => "file" };
     let state = if at > Utc::now() - TimeDelta::hours(1) { "loading" } else { "gone" };
-    Some(ChatMedia { id: 0, kind: kind.into(), state: state.into(), mime: String::new(), size: 0, width: None, height: None })
+    Some(ChatMedia { id: 0, kind: kind.into(), state: state.into(), mime: String::new(), size: 0, width: None, height: None, url: None })
 }
 /// Tulisan yang menyertai media, tanpa label dari ChatGerCep.
 pub fn caption(text: &str) -> &str {

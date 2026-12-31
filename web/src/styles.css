@@ -137,6 +137,9 @@
   .tab { display: inline-flex; align-items: center; gap: 0.45rem; min-height: 38px; padding: 0 0.8rem; border-radius: 8px; font-size: 13.5px; font-weight: 600; white-space: nowrap; color: var(--muted); }
   .tab:hover { background: var(--softer); color: var(--ink); }
   .tab[data-on='true'] { background: var(--soft); color: var(--brand-ink); }
+  .shop-tab { display: grid; justify-items: center; gap: 3px; padding: 7px 2px 6px; border-radius: 9px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .shop-tab:hover { color: var(--ink); }
+  .shop-tab[data-on='true'] { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgb(0 0 0 / 0.14); }
   .tab span { font-weight: 500; font-variant-numeric: tabular-nums; }
 
   .link { color: var(--brand-ink); font-weight: 600; }

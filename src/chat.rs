@@ -1,6 +1,6 @@
 //! Layar Chat: percakapan nomor WhatsApp resmi yang dijawab AI ChatGerCep, dan balasan admin.
 //! Isinya disalin dari ChatGerCep: hanya percakapan yang berubah yang diambil.
-use crate::{auth::User, chatgercep::{self as cg, Conversation, Rejected}, config::ChatGercep, customers::like, error::{ApiResult, AppError}, phone, state::AppState};
+use crate::{auth::User, chatgercep::{self as cg, Conversation, Rejected}, config::ChatGercep, customers::like, error::{ApiResult, AppError}, market, phone, state::AppState};
 use axum::{Json, Router, extract::{Path, Query, State}, http::StatusCode, routing::{get, post, put}};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
@@ -228,6 +228,11 @@ pub async fn worker(st: AppState) {
     }
 }
 
+/// WhatsApp, Shopee, dan TikTok.
+pub async fn all_waiting(db: &sqlx::PgPool) -> sqlx::Result<i64> {
+    let (a, b) = tokio::try_join!(waiting(db), market::waiting(db))?;
+    Ok(a + b)
+}
 pub async fn waiting(db: &sqlx::PgPool) -> sqlx::Result<i64> {
     sqlx::query_scalar(sqlx::AssertSqlSafe(format!("select count(*) from chats ch where {WAITING}"))).fetch_one(db).await
 }
@@ -235,7 +240,10 @@ pub async fn waiting(db: &sqlx::PgPool) -> sqlx::Result<i64> {
 #[derive(Debug, Serialize, sqlx::FromRow, TS)]
 #[ts(export)]
 pub struct ChatRow {
+    /// Negatif = chat Shopee atau TikTok (market.rs).
     pub id: i64,
+    /// "whatsapp" | "shopee" | "tiktok" | "tiktok2"
+    pub shop: String,
     /// Nama di data CRM, atau nama WhatsApp-nya, atau nomornya.
     pub name: String,
     pub phone: String,
@@ -256,9 +264,11 @@ pub struct ChatRow {
     pub contact_rule: Option<String>,
     /// AI tidak membalas chat ini karena aturan kontaknya.
     pub ai_silent: bool,
+    /// Sebab chat Shopee atau TikTok ini diserahkan ke admin.
+    pub reason: Option<String>,
 }
 fn columns() -> String {
-    format!("ch.id, coalesce(nullif(c.name, 'Customer'), nullif(ch.contact_name, ''), nullif(ch.name, ''), ch.phone) as name, ch.phone, c.id as customer_id, coalesce(left(regexp_replace(w.body, '\\s+', ' ', 'g'), 120), (select {word} || case when d.caption = '' then '' else ': ' || left(d.caption, 100) end from (select m.id from chat_messages m where m.chat_id = ch.id order by m.id desc limit 1) m join chat_media d on d.chat_message_id = m.id), ch.snippet) as snippet,
+    format!("ch.id, 'whatsapp' as shop, null::text as reason, coalesce(nullif(c.name, 'Customer'), nullif(ch.contact_name, ''), nullif(ch.name, ''), ch.phone) as name, ch.phone, c.id as customer_id, coalesce(left(regexp_replace(w.body, '\\s+', ' ', 'g'), 120), (select {word} || case when d.caption = '' then '' else ': ' || left(d.caption, 100) end from (select m.id from chat_messages m where m.chat_id = ch.id order by m.id desc limit 1) m join chat_media d on d.chat_message_id = m.id), ch.snippet) as snippet,
         case when w.id is null then coalesce(ch.last_by, 'crm') else 'crm' end as last_by, coalesce(ch.sort_at, now()) as last_at, ch.remote_id is not null as started,
         coalesce(w.status, (select o.status from (select m.id from chat_messages m where m.chat_id = ch.id order by m.id desc limit 1) m join wa_outbox o on o.chat_message_id = m.id where ch.last_by <> 'customer')) as last_status, ({WAITING}) is true as waiting,
         case when ch.ai = 'paused' and ch.paused_until <= now() then 'on' else ch.ai end as ai, ch.paused_until, ch.contact_rule, ch.ai_silent", word = crate::media::WORD)
@@ -272,6 +282,9 @@ pub struct ChatQuery {
     pub q: String,
     #[serde(default)]
     pub waiting: bool,
+    /// "whatsapp" | "shopee" | "tiktok". Kosong = semua.
+    #[serde(default)]
+    pub shop: String,
     #[serde(default)]
     pub limit: i64,
 }
@@ -288,13 +301,20 @@ pub struct ChatPage {
 }
 
 async fn list(_: User, State(st): State<AppState>, Query(q): Query<ChatQuery>) -> ApiResult<Json<ChatPage>> {
-    let problem = sync(&st, false).await.err().map(|e| e.text);
     let limit = q.limit.clamp(30, 600);
+    let text = q.q.trim();
+    let other = async { if q.shop == "whatsapp" { Ok(vec![]) } else { market::list(&st.db, &q.shop, q.waiting, text, limit + 1).await } };
+    if matches!(q.shop.as_str(), "shopee" | "tiktok") {
+        let (mut rows, waiting) = tokio::try_join!(other, all_waiting(&st.db))?;
+        let more = rows.len() as i64 > limit;
+        rows.truncate(limit as usize);
+        return Ok(Json(ChatPage { rows, more, waiting, connected: market::connected(&st), problem: None }));
+    }
+    let problem = sync(&st, false).await.err().map(|e| e.text);
     let mut b = QueryBuilder::<Postgres>::new(format!("select {}{FROM} where ch.sort_at is not null", columns()));
     if q.waiting {
         b.push(" and ").push(WAITING);
     }
-    let text = q.q.trim();
     if !text.is_empty() {
         b.push(" and (c.name ilike ").push_bind(like(text)).push(" or ch.name ilike ").push_bind(like(text)).push(" or ch.contact_name ilike ").push_bind(like(text));
         if let Some(d) = phone::digits(text) {
@@ -304,7 +324,11 @@ async fn list(_: User, State(st): State<AppState>, Query(q): Query<ChatQuery>) -
     }
     b.push(" order by ch.sort_at desc, ch.id desc limit ").push_bind(limit + 1);
     let rows = b.build_query_as().fetch_all(&st.db);
-    let (mut rows, waiting): (Vec<ChatRow>, i64) = tokio::try_join!(rows, waiting(&st.db))?;
+    let (mut rows, others, waiting): (Vec<ChatRow>, Vec<ChatRow>, i64) = tokio::try_join!(rows, other, all_waiting(&st.db))?;
+    if !others.is_empty() {
+        rows.extend(others);
+        rows.sort_by_key(|r| std::cmp::Reverse((r.last_at, r.id)));
+    }
     let more = rows.len() as i64 > limit;
     rows.truncate(limit as usize);
     Ok(Json(ChatPage { rows, more, waiting, connected: st.cfg.chat.is_some(), problem }))
@@ -326,6 +350,9 @@ pub struct ChatMessage {
     /// Foto, video, suara, atau dokumennya. `text` lalu hanya tulisan yang menyertainya.
     #[sqlx(json(nullable))]
     pub media: Option<crate::media::ChatMedia>,
+    /// Pesan yang dibalas (Shopee).
+    #[sqlx(default)]
+    pub quoted: Option<String>,
 }
 #[derive(Debug, Serialize, sqlx::FromRow, TS)]
 #[ts(export)]
@@ -357,6 +384,9 @@ pub struct ThreadQuery {
 }
 
 async fn show(_: User, State(st): State<AppState>, Path(id): Path<i64>, Query(q): Query<ThreadQuery>) -> ApiResult<Json<ChatThread>> {
+    if id < 0 {
+        return Ok(Json(market::thread(&st, -id).await?));
+    }
     // Gangguannya sudah disebut di daftar chat; yang tersimpan tetap bisa dibaca.
     let _ = sync(&st, false).await;
     Ok(Json(thread(&st, id, q.limit.clamp(MESSAGES, 1000)).await?))
@@ -400,11 +430,16 @@ pub struct ReplyInput {
     pub text: String,
 }
 async fn reply(User(me): User, State(st): State<AppState>, Path(id): Path<i64>, Json(input): Json<ReplyInput>) -> ApiResult<StatusCode> {
-    let c = client(&st)?;
     let text = input.text.trim();
     if !(1..=4000).contains(&text.chars().count()) {
         return Err(AppError::field("text", "Tulis balasan, paling panjang 4.000 huruf."));
     }
+    if id < 0 {
+        market::reply(&st, -id, text).await?;
+        tracing::info!("chat marketplace {} dibalas oleh pengguna {}", -id, me.id);
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    let c = client(&st)?;
     let (conversation, at, paused) = remote(&st, id).await?;
     if at.is_none_or(|a| a + TimeDelta::hours(WINDOW_HOURS) <= Utc::now()) {
         return Err(AppError::conflict("Sudah lebih dari 24 jam sejak customer terakhir chat, jadi WhatsApp tidak menerima balasan biasa."));
@@ -448,6 +483,10 @@ pub struct ChatAiInput {
     pub on: bool,
 }
 async fn switch(_: User, State(st): State<AppState>, Path(id): Path<i64>, Json(input): Json<ChatAiInput>) -> ApiResult<StatusCode> {
+    if id < 0 {
+        market::switch(&st, -id, input.on).await?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let c = client(&st)?;
     let (conversation, ..) = remote(&st, id).await?;
     let now = cg::set_ai(&st.http, c, conversation, input.on, TAKE_OVER_MINUTES).await?;
