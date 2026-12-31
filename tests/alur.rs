@@ -984,12 +984,12 @@ async fn chat_baru_dikabari_lewat_webhook(pool: PgPool) {
     let msg = |id: i64, role: &str, text: &str, at: i64| json!({"id": id.to_string(), "peran": role, "teks": text, "waktu": at});
     let talk = |m: Vec<Value>| vec![json!({"id": "11", "telepon": "6285700001111", "nama": "Dewi", "bot": "aktif", "jeda": 0, "m": m})];
     *db.lock().unwrap() = talk(vec![msg(1, "pelanggan", "halo", now - 60)]);
+    let mut k = Kabar::open(&u).await;
+    assert_eq!(k.next().await.as_deref(), Some("live"));
     let worker = tokio::spawn(crm::chat::worker(u.st.clone()));
-    let mut k = Kabar::open(&u).await;
-    assert_eq!(k.next().await.as_deref(), Some("live"));
-    while u.count("select count(*) from chat_messages").await < 1 { tokio::time::sleep(std::time::Duration::from_millis(20)).await; }
-    let mut k = Kabar::open(&u).await;
-    assert_eq!(k.next().await.as_deref(), Some("live"));
+    // Kabar penyalinan pertama ditunggu di sini, supaya tidak dikira kabar pesan berikutnya.
+    assert_eq!(k.next().await.as_deref(), Some("chat"));
+    assert_eq!(u.count("select count(*) from chat_messages").await, 1);
 
     // Pesan baru: tanpa webhook tidak terlihat (tidak bertanya terus), dengan webhook langsung tersalin dan browser dikabari.
     *db.lock().unwrap() = talk(vec![msg(1, "pelanggan", "halo", now - 60), msg(2, "pelanggan", "ada promo?", now)]);
