@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
-import { CircleQuestionMark, LogOut, Moon, Sun } from 'lucide-react'
+import { ChevronLeft, CircleQuestionMark, LogOut, Moon, Sun } from 'lucide-react'
 import { lazy, type ReactNode, Suspense, useState } from 'react'
 import { api } from '@/api/client'
 import { useMe } from '@/api/me'
@@ -31,10 +31,31 @@ function useTheme() {
   ] as const
 }
 
+/** Menu samping di layar besar. Pilihannya diingat di browser ini. */
+function useMenu() {
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem('menu') !== 'tutup'
+    } catch {
+      return true
+    }
+  })
+  return [
+    open,
+    () => {
+      try {
+        localStorage.setItem('menu', open ? 'tutup' : 'buka')
+      } catch {}
+      setOpen(!open)
+    },
+  ] as const
+}
+
 export function Shell() {
   const me = useMe()
   const client = useQueryClient()
   const [dark, toggle] = useTheme()
+  const [menuOpen, toggleMenu] = useMenu()
   useNews()
   const live = useLive()
   const n = useQuery({ ...nowQuery, refetchInterval: live ? 300_000 : 60_000 }).data
@@ -63,9 +84,11 @@ export function Shell() {
       </span>
     </Link>
   )
+  // Tur menunjuk menunya, jadi selama tur menunya selalu tampil.
+  const menu = menuOpen || tour === 'all' || tour === 'page'
   return (
-    <div className={cx('min-h-dvh', !reading && 'with-dock')}>
-      <aside className="fixed inset-y-0 left-0 z-50 hidden w-62 flex-col border-r bg-card lg:flex">
+    <div className={cx('shell min-h-dvh', !reading && 'with-dock')} data-menu={menu ? 'buka' : 'tutup'}>
+      <aside id="menu-samping" className="side fixed inset-y-0 z-50 hidden w-62 flex-col border-r bg-card lg:flex">
         <Link to="/" className="flex h-[68px] shrink-0 items-center gap-2 px-5" aria-label="CRM Clorismen, ke beranda">
           <img src="/logo.png" alt="" className="h-9 w-auto dark:hidden" />
           <img src="/logo-putih.png" alt="" className="hidden h-9 w-auto dark:block" />
@@ -95,8 +118,11 @@ export function Shell() {
           </button>
         </div>
       </aside>
+      <button type="button" onClick={toggleMenu} aria-expanded={menu} aria-controls="menu-samping" aria-label={menu ? 'Sembunyikan menu' : 'Tampilkan menu'} title={menu ? 'Sembunyikan menu' : 'Tampilkan menu'} className="side-handle">
+        <ChevronLeft size={15} strokeWidth={2.4} aria-hidden />
+      </button>
 
-      <div className="lg:pl-62">
+      <div className="page">
         <header className="sticky top-0 z-30 flex h-[68px] items-center gap-2 border-b bg-card px-3 sm:gap-3 sm:px-6">
           <Link to="/" aria-label="CRM Clorismen, ke beranda" className="mr-1 shrink-0 lg:hidden">
             <img src="/logo.png" alt="" className="h-8 w-auto dark:hidden" />

@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ArrowLeft, Bot, BotOff, MessagesSquare, Check, CheckCheck, CircleAlert, ContactRound, Hand, SendHorizontal, SlidersHorizontal, UserRound } from 'lucide-react'
+import { ArrowLeft, ArrowUp, Bot, BotOff, Check, CheckCheck, CircleAlert, ContactRound, LoaderCircle, SlidersHorizontal } from 'lucide-react'
 import { Fragment, lazy, type ReactNode, Suspense, useState } from 'react'
 import { toast } from 'sonner'
 import { api } from '@/api/client'
@@ -9,10 +9,10 @@ import type { ChatMessage } from '@/api/types/ChatMessage'
 import type { ChatPage } from '@/api/types/ChatPage'
 import type { ChatRow } from '@/api/types/ChatRow'
 import type { ChatThread } from '@/api/types/ChatThread'
-import { angka, isoDate, jam, rp, tgl, tglPendek, today } from '@/lib/format'
+import { angka, isoDate, jam, rp, tgl, tglJam, tglPendek, today } from '@/lib/format'
 import { useLive } from '@/lib/live'
 import { chatRoute } from '@/router'
-import { Button, Chip, cx, Empty, ErrorBox, Skeleton, Textarea } from '@/ui'
+import { Button, cx, Empty, ErrorBox } from '@/ui'
 import { Logo, SHOP } from '@/ui/Logo'
 import { Search } from '@/ui/Search'
 import { Card, Info } from './ChatCard'
@@ -27,7 +27,6 @@ const MarketAi = lazy(() => import('./MarketAi'))
 const useEvery = () => (useLive() ? 60_000 : 5_000)
 const WHO: Record<string, string> = { ai: 'AI', admin: 'Admin', crm: 'Pesan otomatis' }
 const TABS = [undefined, 'whatsapp', 'shopee', 'tiktok'] as const
-const LABEL: Record<string, string> = { ai: 'AI ChatGerCep', admin: 'Admin', crm: 'Pesan otomatis dari CRM' }
 
 export default function Chat() {
   const s = chatRoute.useSearch()
@@ -44,56 +43,56 @@ export default function Chat() {
   })
   const d = q.data
   return (
-    <div className="card grid h-[calc(100dvh-68px-2rem-var(--dock))] min-h-96 overflow-hidden sm:h-[calc(100dvh-68px-3rem-var(--dock))] lg:grid-cols-[21rem_1fr]">
+    <div className="chat grid h-[calc(100dvh-68px-var(--dock))] min-h-96 overflow-hidden bg-card lg:grid-cols-[23rem_1fr]">
       <section aria-label="Daftar chat" data-tour="chat-list" className={cx('flex min-h-0 min-w-0 flex-col lg:border-r', !!s.id && 'max-lg:hidden')}>
-        <div className="grid gap-3 p-4 pb-3">
-          <div className="flex items-center justify-between gap-3">
-            <h1 className="text-[19px]">Chat</h1>
-            <span className="flex gap-2">
-              {admin && (
-                <Button small onClick={() => setAi(true)}>
-                  <Bot size={15} /> Pengaturan AI
-                </Button>
-              )}
-              <Link to="/chat/kontak" className="btn btn-sm">
-                <ContactRound size={15} /> Kontak
-              </Link>
-            </span>
-            {ai && (
-              <Suspense>
-                <MarketAi onClose={() => setAi(false)} />
-              </Suspense>
-            )}
-          </div>
-          <nav aria-label="Kanal chat" className="grid grid-cols-4 gap-1 rounded-xl bg-(--softer) p-1">
-            {TABS.map((shop) => (
-              <Link key={shop ?? 'semua'} to="/chat" search={{ ...s, shop, id: undefined }} className="shop-tab" data-on={s.shop === shop} aria-current={s.shop === shop ? 'page' : undefined}>
-                {shop ? <Logo shop={shop} size={20} /> : <MessagesSquare size={20} strokeWidth={1.9} aria-hidden />}
-                {shop ? SHOP[shop] : 'Semua'}
-              </Link>
-            ))}
-          </nav>
-          <div className="flex">
-            <Search full value={s.q} label="Cari nama atau nomor HP" onChange={(v) => go({ search: { ...s, q: v }, replace: true })} />
-          </div>
-          <nav aria-label="Kelompok chat" className="flex gap-1">
-            {([undefined, true] as const).map((w) => (
-              <Link key={String(w)} to="/chat" search={{ ...s, waiting: w }} className="tab" data-on={s.waiting === w} aria-current={s.waiting === w ? 'page' : undefined}>
-                {w ? 'Perlu dibalas' : 'Semua'} {w && d && <span>{angka(d.waiting)}</span>}
-              </Link>
-            ))}
-          </nav>
+        <div className="flex items-center gap-1 pt-4 pr-3 pl-5">
+          <h1 className="flex-1 text-[22px] tracking-[-0.02em]">Chat</h1>
+          {admin && (
+            <button type="button" className="icon-btn" title="Pengaturan AI" aria-label="Pengaturan AI" onClick={() => setAi(true)}>
+              <Bot size={20} strokeWidth={1.8} />
+            </button>
+          )}
+          <Link to="/chat/kontak" className="icon-btn" title="Kontak" aria-label="Kontak">
+            <ContactRound size={20} strokeWidth={1.8} />
+          </Link>
+          {ai && (
+            <Suspense>
+              <MarketAi onClose={() => setAi(false)} />
+            </Suspense>
+          )}
         </div>
+        <div className="chat-find flex gap-2 px-4 pt-3">
+          <Search full value={s.q} label="Cari chat" onChange={(v) => go({ search: { ...s, q: v }, replace: true })} />
+          <Link to="/chat" search={{ ...s, waiting: s.waiting ? undefined : true }} className="wait-tab" data-on={!!s.waiting} aria-current={s.waiting ? 'true' : undefined}>
+            {!!d?.waiting && <span className="dot" />} Perlu dibalas {d && <span className="num">{angka(d.waiting)}</span>}
+          </Link>
+        </div>
+        <nav aria-label="Kanal chat" className="mt-2 flex justify-between border-b px-5">
+          {TABS.map((shop) => (
+            <Link key={shop ?? 'semua'} to="/chat" search={{ ...s, shop, id: undefined }} className="shop-tab" data-on={s.shop === shop} aria-current={s.shop === shop ? 'page' : undefined}>
+              {shop && <Logo shop={shop} size={16} />}
+              {shop ? SHOP[shop] : 'Semua'}
+            </Link>
+          ))}
+        </nav>
+        {s.waiting && (
+          <p className="flex items-center justify-between gap-3 px-5 pt-3 text-[12.5px] text-muted">
+            Hanya yang perlu dibalas
+            <Link to="/chat" search={{ ...s, waiting: undefined }} className="link">
+              Tampilkan semua
+            </Link>
+          </p>
+        )}
         {d?.problem && (
-          <p role="alert" className="border-t bg-(--warn-soft) px-4 py-2.5 text-[13px] text-warn">
+          <p role="alert" className="bg-(--warn-soft) px-4 py-2.5 text-[13px] text-warn">
             {d.problem} Yang tampil adalah chat yang sudah tersimpan.
           </p>
         )}
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="chat-scroll min-h-0 flex-1 overflow-y-auto">
           {q.isError && !d ? (
             <ErrorBox error={q.error} retry={() => q.refetch()} />
           ) : !d ? (
-            <Skeleton />
+            <ListSkeleton />
           ) : d.rows.length === 0 ? (
             !d.connected && s.shop && s.shop !== 'whatsapp' ? (
               <Empty title={`Chat ${SHOP[s.shop]} belum tersambung`}>Sambungan ke ERP belum dipasang di server, jadi chatnya belum bisa ditarik.</Empty>
@@ -109,31 +108,31 @@ export default function Chat() {
               <Empty title="Belum ada chat">Pesan otomatis yang terkirim dan balasan customer muncul di sini.</Empty>
             )
           ) : (
-            <ul>
+            <ul className="grid grid-cols-1 gap-0.5 p-2">
               {d.rows.map((r) => (
-                <li key={r.id} className="border-t">
-                  <Link to="/chat" search={{ ...s, id: r.id }} className={cx('block px-4 py-3', r.id === s.id ? 'bg-soft' : 'hover:bg-(--softer)')} aria-current={r.id === s.id ? 'true' : undefined}>
-                    <span className="flex items-baseline justify-between gap-3">
-                      <span className="flex min-w-0 items-center gap-2 self-center">
-                        <Logo shop={r.shop} size={16} label />
-                        <span className="truncate font-semibold">{r.name}</span>
+                <li key={r.id}>
+                  <Link to="/chat" search={{ ...s, id: r.id }} className="chat-row" aria-current={r.id === s.id ? 'true' : undefined}>
+                    <Avatar name={r.name} shop={r.shop} />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline gap-2">
+                        <span className="truncate text-[14px] font-semibold">{r.name}</span>
                         {r.shop === 'tiktok2' && <span className="shrink-0 text-[12px] text-muted">Toko 2</span>}
+                        <time className={cx('num ml-auto shrink-0 text-[12px]', r.waiting ? 'font-semibold text-warn' : 'text-muted')}>{when(r.last_at)}</time>
                       </span>
-                      <time className="num shrink-0 text-[12.5px] text-muted">{when(r.last_at)}</time>
-                    </span>
-                    <span className="mt-0.5 flex items-center gap-1.5 text-muted">
-                      <Tick status={r.last_status} bare />
-                      <span className="min-w-0 flex-1 truncate text-[13px] text-muted">
-                        {WHO[r.last_by] && <span className={cx(r.last_by === 'admin' && 'font-semibold text-brand-ink')}>{WHO[r.last_by]}: </span>}
-                        {r.snippet.replace(r.id < 0 ? /^\[([^\]]+)\]/ : /^\[(Lampiran media|Foto|Stiker|Video|Dokumen|Pesan suara)\]/, '$1')}
+                      <span className="mt-0.5 flex items-center gap-1.5 text-[13px] text-muted">
+                        <Tick status={r.last_status} bare />
+                        <span className={cx('min-w-0 flex-1 truncate', r.waiting && 'font-medium text-ink')}>
+                          {WHO[r.last_by] && `${WHO[r.last_by]}: `}
+                          {r.snippet.replace(r.id < 0 ? /^\[([^\]]+)\]/ : /^\[(Lampiran media|Foto|Stiker|Video|Dokumen|Pesan suara)\]/, '$1')}
+                        </span>
+                        {r.waiting ? <span className="dot" role="img" aria-label="Perlu dibalas" title="Perlu dibalas" /> : (r.ai_silent || r.ai !== 'on') && <Quiet text={r.ai_silent ? 'Tanpa AI' : r.id < 0 ? 'Ditangani admin' : 'AI dijeda'} />}
                       </span>
-                      {r.waiting ? <Chip tone="warn">Perlu dibalas</Chip> : r.ai_silent ? <Chip>Tanpa AI</Chip> : r.ai !== 'on' && <Chip>{r.id < 0 ? 'Oleh admin' : 'AI dijeda'}</Chip>}
                     </span>
                   </Link>
                 </li>
               ))}
               {d.more && (
-                <li className="border-t p-3 text-center">
+                <li className="p-3 text-center">
                   <Button small busy={q.isPlaceholderData} onClick={() => setLimit(limit + 60)}>
                     Tampilkan lebih banyak
                   </Button>
@@ -146,13 +145,52 @@ export default function Chat() {
       {s.id ? (
         <Thread key={s.id} id={s.id} />
       ) : (
-        <div data-tour="chat-room" className="grid place-items-center p-6 text-center text-muted max-lg:hidden">
+        <div data-tour="chat-room" className="grid place-items-center bg-(--chat-bg) p-6 text-center text-muted max-lg:hidden">
           <p>Pilih satu chat untuk membaca percakapannya.</p>
         </div>
       )}
     </div>
   )
 }
+
+/** Huruf pertama nama, dengan logo kanalnya di sudut. */
+function Avatar({ name, shop, small }: { name: string; shop: string; small?: boolean }) {
+  return (
+    <span className="relative shrink-0">
+      <span aria-hidden className={cx('grid place-items-center rounded-[13px] bg-(--plain-soft) font-semibold text-muted', small ? 'size-10 text-[15px]' : 'size-11 text-[16px]')}>
+        {(name.match(/[\p{L}\d]/u)?.[0] ?? '?').toUpperCase()}
+      </span>
+      <span className="avatar-logo">
+        <Logo shop={shop} size={13} label />
+      </span>
+    </span>
+  )
+}
+const Quiet = ({ text }: { text: string }) => (
+  <span title={text} className="shrink-0">
+    <BotOff size={15} strokeWidth={1.8} role="img" aria-label={text} />
+  </span>
+)
+const ListSkeleton = () => (
+  <div role="status" aria-label="Memuat" className="grid gap-5 p-5">
+    {[70, 45, 60, 52, 66, 40].map((w) => (
+      <div key={w} className="flex items-center gap-3">
+        <span className="skel size-11 rounded-[13px]" />
+        <span className="grid flex-1 gap-2">
+          <span className="skel h-3.5" style={{ width: `${w}%` }} />
+          <span className="skel h-3" style={{ width: `${w + 22}%` }} />
+        </span>
+      </div>
+    ))}
+  </div>
+)
+const ThreadSkeleton = () => (
+  <div role="status" aria-label="Memuat" className="mx-auto grid max-w-[54rem] gap-3 p-6">
+    {[38, 52, 30, 60, 44].map((w, i) => (
+      <span key={w} className={cx('skel h-11 rounded-[18px]', i % 2 === 1 && 'justify-self-end')} style={{ width: `${w}%` }} />
+    ))}
+  </div>
+)
 
 /** Tanda seperti di WhatsApp: satu centang terkirim, dua centang sampai, dua centang biru dibaca. */
 const TICK: Record<string, [typeof Check, string, string]> = {
@@ -167,7 +205,7 @@ function Tick({ status, bare }: { status: string | null; bare?: boolean }) {
   const [Icon, label, color] = t
   return (
     <span className={cx('inline-flex shrink-0 items-center gap-1', color)} title={bare ? label : undefined}>
-      <Icon size={bare ? 15 : 14} strokeWidth={2.2} role={bare ? 'img' : undefined} aria-label={bare ? label : undefined} aria-hidden={bare ? undefined : true} />
+      <Icon size={15} strokeWidth={2.1} role={bare ? 'img' : undefined} aria-label={bare ? label : undefined} aria-hidden={bare ? undefined : true} />
       {!bare && label}
     </span>
   )
@@ -188,7 +226,7 @@ function Thread({ id }: { id: number }) {
   const reply = useMutation({ mutationFn: (text: string) => api.post(`/chats/${id}/reply`, { text }), onError: (e) => toast.error(e.message, { duration: 9000 }) })
   const d = q.data
   const back = (
-    <Link to="/chat" search={{ ...s, id: undefined }} aria-label="Kembali ke daftar chat" className="-ml-2 grid size-10 shrink-0 place-items-center rounded-lg hover:bg-soft lg:hidden">
+    <Link to="/chat" search={{ ...s, id: undefined }} aria-label="Kembali ke daftar chat" className="icon-btn -mr-1 -ml-2 lg:hidden">
       <ArrowLeft size={20} />
     </Link>
   )
@@ -196,61 +234,61 @@ function Thread({ id }: { id: number }) {
     return (
       <section className="min-w-0 p-4">
         {back}
-        {q.isError ? <ErrorBox error={q.error} retry={() => q.refetch()} /> : <Skeleton />}
+        {q.isError ? <ErrorBox error={q.error} retry={() => q.refetch()} /> : <ThreadSkeleton />}
       </section>
     )
   const c = d.customer
   const market = id < 0
+  const rows: Row[] = reply.isPending ? [...d.messages, { id: 0, by: 'admin', text: reply.variables, error: null, status: null, template: false, at: new Date(reply.submittedAt).toISOString(), media: null, quoted: null, card: null, sending: true }] : d.messages
   return (
     <section aria-label={`Chat dengan ${d.chat.name}`} data-tour="chat-thread" className="flex min-h-0 min-w-0 flex-col">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-5">
+      <header className="flex items-center gap-3 border-b px-4 py-3 sm:px-6">
         {back}
-        <div className="min-w-40 flex-1">
-          <h2 className="flex items-center gap-2 text-[16px]">
-            <Logo shop={d.chat.shop} size={18} label />
+        <Avatar small name={d.chat.name} shop={d.chat.shop} />
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-[15.5px] leading-snug">
             {c ? (
-              <Link to="/customer/$id" params={{ id: c.id }} className="truncate hover:underline">
+              <Link to="/customer/$id" params={{ id: c.id }} className="hover:underline">
                 {d.chat.name}
               </Link>
             ) : (
-              <span className="truncate">{d.chat.name}</span>
+              d.chat.name
             )}
           </h2>
-          <p className="truncate text-[13px] text-muted">
-            {market ? `Pembeli di ${d.chat.shop === 'tiktok' ? 'TikTok toko 1' : d.chat.shop === 'tiktok2' ? 'TikTok toko 2' : SHOP[d.chat.shop]}` : c ? [`${angka(c.orders_count)} pesanan, ${rp(c.total_spent)}`, c.last_summary && `terakhir ${c.last_summary}`].filter(Boolean).join(', ') : `+${d.chat.phone.replace(/^\+/, '')}, belum ada di data customer`}
+          <p className="truncate text-[12.5px] text-muted">
+            {market ? (d.chat.shop === 'tiktok' ? 'TikTok toko 1' : d.chat.shop === 'tiktok2' ? 'TikTok toko 2' : SHOP[d.chat.shop]) : c ? [`${angka(c.orders_count)} pesanan, ${rp(c.total_spent)}`, c.last_summary && `terakhir ${c.last_summary}`].filter(Boolean).join(', ') : `+${d.chat.phone.replace(/^\+/, '')}, belum ada di data customer`}
           </p>
         </div>
         {d.chat.started && <Ai key={d.chat.id} chat={d.chat} />}
       </header>
       {market && d.chat.waiting && d.chat.reason && (
-        <p role="status" className="flex items-start gap-2 border-b bg-(--warn-soft) px-4 py-2.5 text-[13.5px] font-medium text-warn sm:px-5">
-          <CircleAlert size={16} className="mt-0.5 shrink-0" aria-hidden /> Perlu admin: {d.chat.reason}
+        <p role="status" className="bg-(--warn-soft) px-4 py-2.5 text-[13px] text-warn sm:px-6">
+          <b className="font-semibold">Perlu admin.</b> {d.chat.reason}
         </p>
       )}
       {/* column-reverse: selalu mulai dari pesan terbaru, dan posisi baca tidak melompat saat pesan lama dimuat. */}
-      <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto bg-(--strip) px-4 py-4 sm:px-5" tabIndex={0} role="log" aria-label="Isi percakapan">
-        <div className="grid gap-2">
+      <div className="chat-scroll flex min-h-0 flex-1 flex-col-reverse overflow-y-auto bg-(--chat-bg) px-4 py-5 sm:px-6" tabIndex={0} role="log" aria-label="Isi percakapan">
+        <div className="mx-auto grid w-full max-w-[54rem] grid-cols-1">
           {d.more && (
             <Button small className="mb-2 justify-self-center" busy={q.isPlaceholderData} onClick={() => setLimit(limit + 100)}>
               Pesan sebelumnya
             </Button>
           )}
-          {d.messages.map((m, i) => {
+          {rows.map((m, i) => {
             const day = isoDate(m.at)
-            const prev = d.messages[i - 1]
+            const prev = rows[i - 1]
             return (
               <Fragment key={`${m.by}${m.id}`}>
-                {(!prev || isoDate(prev.at) !== day) && <p className="my-2 justify-self-center rounded-full bg-card px-3 py-1 text-[12.5px] font-medium text-muted">{day === today() ? 'Hari ini' : tgl(day)}</p>}
+                {(!prev || isoDate(prev.at) !== day) && <p className="mt-6 justify-self-center text-[12px] font-medium text-muted first:mt-0">{day === today() ? 'Hari ini' : tgl(day)}</p>}
                 {m.card?.kind === 'info' ? (
                   // Kabar yang sama berturut-turut cukup sekali.
                   prev?.card?.title !== m.card.title && <Info text={m.card.title} at={m.at} />
                 ) : (
-                  <Bubble m={m} market={market} />
+                  <Bubble m={m} first={!joined(prev, m)} last={!joined(m, rows[i + 1])} />
                 )}
               </Fragment>
             )
           })}
-          {reply.isPending && <Bubble m={{ id: 0, by: 'admin', text: reply.variables, error: null, status: null, template: false, at: new Date(reply.submittedAt).toISOString(), media: null, quoted: null, card: null }} sending />}
         </div>
       </div>
       <Composer id={id} shop={d.chat.shop} until={d.reply_until} replied={d.replied} ai={d.chat.ai_silent ? 'silent' : d.chat.ai} busy={reply.isPending} send={(text, failed) => reply.mutate(text, { onError: failed })} />
@@ -258,30 +296,34 @@ function Thread({ id }: { id: number }) {
   )
 }
 
-function Bubble({ m, market, sending }: { m: ChatMessage; market?: boolean; sending?: boolean }) {
-  const mine = m.by !== 'customer'
-  const admin = m.by === 'admin'
-  const bare = market && m.media?.kind === 'sticker' && m.media.state === 'ready' // seperti di Shopee dan TikTok: stiker tanpa gelembung
+type Row = ChatMessage & { sending?: boolean }
+const kind = (m: ChatMessage) => (m.by === 'customer' || m.by === 'admin' ? m.by : m.by === 'crm' || m.template ? 'auto' : 'ai')
+const BY: Record<string, string> = { admin: 'Admin', ai: 'AI', auto: 'Pesan otomatis' }
+/** Pesan berurutan dari orang yang sama dalam 10 menit menjadi satu rangkaian: nama dan jamnya cukup sekali, di ujungnya. */
+const joined = (a: Row | undefined, b: Row | undefined) =>
+  !!a && !!b && kind(a) === kind(b) && a.card?.kind !== 'info' && b.card?.kind !== 'info' && isoDate(a.at) === isoDate(b.at) && Date.parse(b.at) - Date.parse(a.at) < 600_000
+
+function Bubble({ m, first, last }: { m: Row; first: boolean; last: boolean }) {
+  const who = kind(m)
+  const mine = who !== 'customer'
   return (
-    <div className={cx('max-w-[85%] sm:max-w-[72%]', mine ? 'justify-self-end' : 'justify-self-start')}>
-      {admin ? (
-        <p className="by-admin mb-1 ml-auto flex w-fit items-center gap-1 rounded-full px-2.5 py-0.5 text-[12px] font-bold">
-          <UserRound size={13} strokeWidth={2.6} aria-hidden /> {LABEL.admin}
-        </p>
-      ) : (
-        mine && <p className="mb-0.5 text-right text-[12px] font-semibold text-muted">{m.by === 'ai' && m.template ? 'Pesan otomatis' : market ? 'AI' : LABEL[m.by]}</p>
+    <div className={cx('grid max-w-[86%] grid-cols-[minmax(0,auto)] gap-[3px] sm:max-w-[34rem]', first ? 'mt-5' : 'mt-1', mine ? 'justify-items-end justify-self-end' : 'justify-items-start justify-self-start', m.sending && 'opacity-60')} title={tglJam(m.at)}>
+      {m.media && <Media m={m.media} />}
+      {m.card && <Card c={m.card} />}
+      {(m.text || m.quoted) && (
+        <div className={cx('bubble', `bubble-${who}`, mine ? [!first && 'rounded-tr-md', !last && 'rounded-br-md'].filter(Boolean).join(' ') : [!first && 'rounded-tl-md', !last && 'rounded-bl-md'].filter(Boolean).join(' '))}>
+          {m.quoted && <p className="mb-1.5 border-l-2 border-current/40 pl-2.5 text-[12.5px] opacity-75 [overflow-wrap:anywhere]">{m.quoted}</p>}
+          <p className="whitespace-pre-line [overflow-wrap:anywhere]">{linked(m.text)}</p>
+        </div>
       )}
-      <div className={cx('rounded-xl', m.media || m.card ? 'p-1.5' : 'px-3.5 py-2', mine ? 'rounded-br-sm' : 'rounded-bl-sm', bare ? '' : admin ? 'by-admin' : mine ? 'bg-soft' : 'bg-card', sending && 'opacity-60')}>
-        {m.quoted && <p className="mb-1 border-l-2 border-current pl-2 text-[12.5px] opacity-70 [overflow-wrap:anywhere]">{m.quoted}</p>}
-        {m.media && <Media m={m.media} />}
-        {m.card && <Card c={m.card} />}
-        {m.text && <p className={cx('whitespace-pre-line [overflow-wrap:anywhere]', m.media && 'w-0 min-w-full px-2 pt-1.5')}>{linked(m.text)}</p>}
-        <p className={cx('num mt-0.5 flex items-center justify-end gap-2 text-[11.5px] text-muted', (m.media || m.card) && 'px-2 pb-0.5')}>
-          {sending ? 'Mengirim…' : jam(m.at)}
+      {(last || m.status === 'failed') && (
+        <p className="num mt-0.5 flex items-center gap-1.5 px-1 text-[11.5px] text-muted">
+          {mine && <span className={cx(who === 'admin' && 'font-semibold text-brand-ink')}>{BY[who]}</span>}
+          {m.sending ? 'Mengirim…' : jam(m.at)}
           <Tick status={m.status} />
         </p>
-      </div>
-      {m.error && <p className="mt-0.5 text-right text-[12.5px] font-medium text-bad">Tidak terkirim. {m.error}</p>}
+      )}
+      {m.error && <p className="px-1 text-right text-[12.5px] font-medium text-bad">Tidak terkirim. {m.error}</p>}
     </div>
   )
 }
@@ -307,29 +349,21 @@ function Ai({ chat }: { chat: ChatRow }) {
     onError: (e) => toast.error(e.message),
   })
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <span className={cx('flex items-center gap-1.5 text-[13px] font-semibold', on && !chat.ai_silent ? 'text-(--ok)' : 'text-muted')}>
-        {chat.ai_silent ? <BotOff size={16} /> : <Bot size={16} />}
-        {chat.ai_silent ? 'AI tidak membalas kontak ini' : on ? 'Dijawab AI' : chat.ai === 'muted' ? 'AI diam' : market ? 'Ditangani admin' : `AI dijeda${chat.paused_until ? ` sampai ${isoDate(chat.paused_until) === today() ? '' : `${tglPendek(isoDate(chat.paused_until))}, `}${jam(chat.paused_until)}` : ''}`}
+    <div className="flex shrink-0 items-center gap-2">
+      <span className={cx('mr-1 items-center gap-1.5 text-[12.5px] font-medium', on && !chat.ai_silent ? 'text-(--ok)' : 'text-muted', chat.ai_silent ? 'flex' : 'hidden md:flex')}>
+        {on && !chat.ai_silent ? <span className="size-1.5 rounded-full bg-current" /> : <BotOff size={15} strokeWidth={1.8} aria-hidden />}
+        {chat.ai_silent ? 'Tanpa AI' : on ? 'AI menjawab' : chat.ai === 'muted' ? 'AI diam' : market ? 'Ditangani admin' : `AI dijeda${chat.paused_until ? ` sampai ${isoDate(chat.paused_until) === today() ? '' : `${tglPendek(isoDate(chat.paused_until))}, `}${jam(chat.paused_until)}` : ''}`}
       </span>
-      <span className="flex gap-2">
-        {!chat.ai_silent && (
-          <Button small busy={m.isPending} onClick={() => m.mutate()}>
-            {on ? (
-              <>
-                <Hand size={15} /> Ambil alih
-              </>
-            ) : (
-              'Serahkan ke AI'
-            )}
-          </Button>
-        )}
-        {!market && (
-          <Button small onClick={() => setOpen(true)}>
-            <SlidersHorizontal size={15} /> Aturan AI
-          </Button>
-        )}
-      </span>
+      {!chat.ai_silent && (
+        <Button small busy={m.isPending} onClick={() => m.mutate()} className="rounded-[10px]">
+          {on ? 'Ambil alih' : 'Serahkan ke AI'}
+        </Button>
+      )}
+      {!market && (
+        <button type="button" className="icon-btn" title="Aturan AI" aria-label="Aturan AI" onClick={() => setOpen(true)}>
+          <SlidersHorizontal size={18} strokeWidth={1.8} />
+        </button>
+      )}
       {open && (
         <Suspense>
           <ContactForm phone={chat.phone} name={chat.name === chat.phone ? '' : chat.name} rule={chat.contact_rule} onClose={() => setOpen(false)} />
@@ -349,7 +383,7 @@ function Composer({ id, shop, until, replied, ai, busy, send }: { id: number; sh
   const market = id < 0
   if (!until)
     return (
-      <p className="border-t px-4 py-3.5 text-[13.5px] text-muted sm:px-5">
+      <p className="border-t px-4 py-4 text-[13px] text-muted sm:px-6">
         {market ? `Pembeli sudah diam lebih dari 7 hari, jadi ${SHOP[shop]} tidak menerima balasan.` : replied ? 'Sudah lebih dari 24 jam sejak customer terakhir chat, jadi WhatsApp tidak menerima balasan biasa.' : 'Customer ini belum pernah membalas, jadi WhatsApp belum menerima balasan biasa.'} Kotak balas muncul begitu customer mengirim pesan.
       </p>
     )
@@ -362,19 +396,18 @@ function Composer({ id, shop, until, replied, ai, busy, send }: { id: number; sh
   }
   return (
     <form
-      className="border-t p-3 sm:px-5"
+      className="bg-(--chat-bg) px-3 pb-3 sm:px-6 sm:pb-4"
       onSubmit={(e) => {
         e.preventDefault()
         submit()
       }}
     >
-      <div className="flex items-end gap-2">
-        <Textarea
+      <div className="composer mx-auto max-w-[54rem]">
+        <textarea
           aria-label="Tulis balasan"
           placeholder="Tulis balasan"
           rows={1}
           maxLength={market ? 600 : 4000}
-          className="field-sizing-content max-h-36 min-h-11 resize-none py-2.5"
           value={text}
           onChange={(e) => write(e.target.value)}
           onKeyDown={(e) => {
@@ -385,11 +418,11 @@ function Composer({ id, shop, until, replied, ai, busy, send }: { id: number; sh
             }
           }}
         />
-        <Button type="submit" tone="main" className="h-11" disabled={!text.trim()} busy={busy}>
-          <SendHorizontal size={17} /> Kirim
-        </Button>
+        <button type="submit" className="send" aria-label="Kirim" title="Kirim" disabled={!text.trim() || busy}>
+          {busy ? <LoaderCircle size={19} className="animate-spin" /> : <ArrowUp size={20} strokeWidth={2.2} />}
+        </button>
       </div>
-      <p className="mt-1.5 text-[12.5px] text-muted">
+      <p className="mx-auto mt-2 max-w-[54rem] px-1 text-[12px] text-muted">
         {market ? `Dikirim ke chat ${SHOP[shop]}` : 'Dikirim dari nomor resmi Clorismen'}, bisa sampai {isoDate(until) === today() ? '' : `${tglPendek(isoDate(until))}, `}pukul {jam(until)}.{ai === 'on' && ' AI berhenti dulu di chat ini setelah Anda membalas.'}
         {admin && ai === 'muted' && ' Chat ini dibisukan penyaring ChatGerCep.'}
       </p>

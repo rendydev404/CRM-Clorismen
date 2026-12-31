@@ -14,7 +14,7 @@ export function Media({ m }: { m: ChatMedia }) {
   const name = NAME[m.kind] ?? 'Berkas'
   if (m.state !== 'ready' || broken)
     return (
-      <p className="flex items-center gap-2 px-2 py-1.5 text-[13.5px]">
+      <p className="flex items-center gap-2.5 rounded-[18px] border border-dashed border-(--field) px-4 py-2.5 text-[13px] text-muted">
         {m.state === 'loading' ? <LoaderCircle size={17} className="animate-spin" aria-hidden /> : <ImageOff size={17} aria-hidden className="shrink-0" />}
         {m.state === 'loading' ? `${name} sedang diambil` : m.state === 'gone' ? `${name} ini tidak tersimpan di server. Lihat di aplikasinya.` : `${name} belum bisa dimuat. Muat ulang halaman ini.`}
       </p>
@@ -23,11 +23,11 @@ export function Media({ m }: { m: ChatMedia }) {
     // Tempatnya sudah pas sebelum gambarnya datang, jadi isi chat tidak melompat.
     const [w, h] = [m.width ?? 240, m.height ?? 240]
     const scale = Math.min(...(m.kind === 'sticker' ? [128 / w, 128 / h] : [280 / w, 340 / h, 1]))
-    const img = <img src={src} alt={name} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setBroken(true)} style={{ width: Math.round(w * scale), aspectRatio: `${w} / ${h}` }} className={cx('max-w-full object-cover', m.kind === 'image' && 'rounded-lg bg-black/10')} />
+    const img = <img src={src} alt={name} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setBroken(true)} style={{ width: Math.round(w * scale), aspectRatio: `${w} / ${h}` }} className={cx('max-w-full object-cover', m.kind === 'image' && 'rounded-2xl bg-(--plain-soft)')} />
     if (m.kind === 'sticker') return img
     return (
       <>
-        <button type="button" onClick={() => setOpen(true)} aria-label="Lihat foto lebih besar" className="block max-w-full cursor-zoom-in rounded-lg">
+        <button type="button" onClick={() => setOpen(true)} aria-label="Lihat foto lebih besar" className="block max-w-full cursor-zoom-in rounded-2xl">
           {img}
         </button>
         {open && <Viewer src={src} onClose={() => setOpen(false)} />}
@@ -37,13 +37,13 @@ export function Media({ m }: { m: ChatMedia }) {
   if (m.kind === 'video')
     return (
       // biome-ignore lint/a11y/useMediaCaption: kiriman orang, tidak punya teks
-      <video src={src} controls playsInline preload="metadata" onError={() => setBroken(true)} className="max-h-[340px] w-72 max-w-full rounded-lg bg-black" aria-label={name} />
+      <video src={src} controls playsInline preload="metadata" onError={() => setBroken(true)} className="max-h-[340px] w-72 max-w-full rounded-2xl bg-black" aria-label={name} />
     )
   // biome-ignore lint/a11y/useMediaCaption: kiriman orang, tidak punya teks
   if (m.kind === 'audio') return <audio src={src} controls preload="none" onError={() => setBroken(true)} className="h-11 w-72 max-w-full" aria-label={name} />
   const pdf = m.mime === 'application/pdf'
   return (
-    <a href={src} target="_blank" rel="noopener noreferrer" className="flex min-w-52 items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-black/5">
+    <a href={src} target="_blank" rel="noopener noreferrer" className="flex min-w-56 items-center gap-3 rounded-2xl border bg-card px-4 py-3 transition-colors hover:bg-(--softer)">
       <FileText size={26} strokeWidth={1.7} aria-hidden className="shrink-0" />
       <span className="min-w-0 flex-1">
         <span className="block font-semibold">{pdf ? 'Dokumen PDF' : name}</span>

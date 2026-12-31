@@ -54,7 +54,13 @@
   --bad: #c81e3a;
   --bad-soft: #fdeaed;
   --plain-soft: #edf2f6;
+  /* Layar Chat. */
+  --chat-bg: #ffffff;
+  --bubble: #eff3f6;
+  --dot: #e5890a;
   --shadow: 0 1px 2px rgb(15 50 80 / 0.05);
+  /* Gerakan menu samping. */
+  --slide: 0.4s cubic-bezier(0.4, 0, 0.1, 1);
   /* Tinggi menu bawah; 0 bila tidak tampil. */
   --dock: 0px;
 }
@@ -93,6 +99,9 @@
   --bad: #fda4af;
   --bad-soft: #44161f;
   --plain-soft: #183143;
+  --chat-bg: #0b1e2d;
+  --bubble: #183143;
+  --dot: #f5a524;
   --shadow: none;
   color-scheme: dark;
 }
@@ -137,20 +146,48 @@
   .tab { display: inline-flex; align-items: center; gap: 0.45rem; min-height: 38px; padding: 0 0.8rem; border-radius: 8px; font-size: 13.5px; font-weight: 600; white-space: nowrap; color: var(--muted); }
   .tab:hover { background: var(--softer); color: var(--ink); }
   .tab[data-on='true'] { background: var(--soft); color: var(--brand-ink); }
-  .shop-tab { display: grid; justify-items: center; gap: 3px; padding: 7px 2px 6px; border-radius: 9px; font-size: 12px; font-weight: 600; color: var(--muted); }
-  .shop-tab:hover { color: var(--ink); }
-  .shop-tab[data-on='true'] { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgb(0 0 0 / 0.14); }
   .tab span { font-weight: 500; font-variant-numeric: tabular-nums; }
 
   .link { color: var(--brand-ink); font-weight: 600; }
-  /* Balasan yang ditulis orang, supaya beda sekilas dari AI dan pesan otomatis. Jam, centang, dan link di dalamnya ikut terang. */
-  .by-admin { --muted: #e3f3fb; --brand-ink: #c4f4ff; --bad: #ffe9ec; --brand: #fff; background: #0569a0; color: #fff; }
-  .dark .by-admin { background: #0a6fa3; }
-  /* Kartu pesanan/produk/voucher di chat: warnanya sendiri, juga di dalam gelembung admin. */
-  .chat-card { background: var(--card); color: var(--ink); border: 1px solid var(--line); }
-  .by-admin .chat-card { --muted: #5b6b7e; --brand-ink: #0369a1; --bad: #c81e3a; --brand: #0284c7; }
-  .dark .by-admin .chat-card { --muted: #9db2c3; --brand-ink: #7dd3fc; --bad: #ff9aa8; --brand: #0ea5e9; }
   .link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+  .chat-scroll { scrollbar-width: thin; scrollbar-color: var(--field) transparent; }
+  .icon-btn { display: grid; place-items: center; flex-shrink: 0; width: 38px; height: 38px; border-radius: 11px; color: var(--muted); transition: background-color 0.15s, color 0.15s; }
+  .icon-btn:hover { background: var(--plain-soft); color: var(--ink); }
+  .dot { flex-shrink: 0; width: 8px; height: 8px; border-radius: 99px; background: var(--dot); }
+  .chat-find .input { min-height: 38px; border-color: transparent; border-radius: 11px; background: var(--plain-soft); }
+  .wait-tab { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; height: 38px; padding: 0 12px; border-radius: 11px; background: var(--plain-soft); font-size: 13px; font-weight: 600; white-space: nowrap; transition: background-color 0.15s; }
+  .wait-tab:hover { background: var(--line); }
+  .wait-tab[data-on='true'] { background: var(--warn-soft); color: var(--warn); }
+  .shop-tab { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 44px; font-size: 13px; font-weight: 600; color: var(--muted); transition: color 0.15s; }
+  .shop-tab:hover, .shop-tab[data-on='true'] { color: var(--ink); }
+  .shop-tab[data-on='true']::after { content: ''; position: absolute; inset: auto 0 -1px; height: 2px; border-radius: 2px; background: var(--brand); }
+  .chat-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; transition: background-color 0.12s; }
+  .chat-row:hover { background: var(--softer); }
+  .chat-row[aria-current] { background: var(--soft); }
+  .avatar-logo { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 7px; background: var(--card); }
+  .chat-row[aria-current] .avatar-logo { background: var(--soft); }
+
+  /* Empat suara: customer abu, AI biru muda, admin biru penuh, pesan otomatis hanya garis. */
+  .bubble { width: fit-content; max-width: 100%; padding: 9px 14px; border-radius: 18px; font-size: 14px; line-height: 1.5; }
+  .bubble-customer { background: var(--bubble); }
+  .bubble-ai { background: var(--soft); }
+  .bubble-auto { box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); }
+  .bubble-admin { --brand-ink: #c4f4ff; background: #0569a0; color: #fff; }
+  .dark .bubble-admin { background: #0a6fa3; }
+  .chat-card { width: 20rem; max-width: 100%; overflow: hidden; border: 1px solid var(--line); border-radius: 18px; background: var(--card); }
+  a.chat-card { transition: border-color 0.15s; }
+  a.chat-card:hover { border-color: var(--brand); }
+  /* Karcis: lekukan di atas dan bawah garis sobekan. */
+  .voucher { display: grid; grid-template-columns: 68px 1fr; width: 19rem; max-width: 100%; border-radius: 16px; background: var(--soft); mask: radial-gradient(circle 8px at 68px 0, #0000 97%, #000) top / 100% 51% no-repeat, radial-gradient(circle 8px at 68px 100%, #0000 97%, #000) bottom / 100% 51% no-repeat; }
+  .composer { display: flex; align-items: flex-end; gap: 8px; padding: 5px 5px 5px 18px; border: 1px solid var(--field); border-radius: 22px; background: var(--card); transition: border-color 0.15s; }
+  .composer:focus-within { border-color: var(--brand); }
+  .composer textarea { flex: 1; min-width: 0; min-height: 42px; max-height: 160px; padding: 10px 0; field-sizing: content; resize: none; background: none; outline: none; font-size: 14.5px; line-height: 22px; }
+  .composer textarea::placeholder { color: var(--muted); }
+  .send { display: grid; place-items: center; flex-shrink: 0; width: 42px; height: 42px; border-radius: 17px; background: var(--brand); color: var(--on-brand); transition: background-color 0.15s, transform 0.15s; }
+  .send:hover:not(:disabled) { background: var(--brand-hover); }
+  .send:active:not(:disabled) { transform: scale(0.95); }
+  .send:disabled { background: var(--plain-soft); color: var(--muted); }
 
   .table { width: 100%; font-size: 13.5px; }
   .table th { padding: 0.65rem 1rem; text-align: left; font-size: 12.5px; font-weight: 600; color: var(--muted); white-space: nowrap; border-top: 1px solid var(--line); }
@@ -165,6 +202,22 @@
   .side-link svg { flex-shrink: 0; }
   .side-link:hover { background: var(--softer); color: var(--ink); }
   .side-link.active { background: var(--soft); color: var(--brand-ink); font-weight: 600; }
+  /* Menu, tombol tepinya, dan isi halaman bergeser dengan satu gerakan yang sama, jadi tepinya tidak pernah renggang. */
+  .side-handle { display: none; }
+  @media (min-width: 64rem) {
+    .side { left: 0; transition: left var(--slide), visibility 0s; }
+    .page { padding-left: 15.5rem; transition: padding-left var(--slide); }
+    .side-handle { position: fixed; top: 50%; left: 15.5rem; z-index: 50; display: grid; place-items: center; width: 18px; height: 56px; margin-top: -28px; border: 1px solid var(--field); border-left: 0; border-radius: 0 10px 10px 0; background: var(--card); color: var(--ink); transition: left var(--slide), background-color 0.15s, color 0.15s; }
+    /* Daerah tekan lebih lebar dari gambarnya. */
+    .side-handle::before { content: ''; position: absolute; inset: -8px -4px -8px -8px; }
+    .side-handle:hover { background: var(--soft); color: var(--brand-ink); }
+    .side-handle svg { transition: transform var(--slide); }
+    [data-menu='tutup'] .side { left: -15.5rem; visibility: hidden; transition: left var(--slide), visibility 0s 0.4s; }
+    [data-menu='tutup'] .page { padding-left: 0; }
+    [data-menu='tutup'] .side-handle { left: 0; }
+    [data-menu='tutup'] .side-handle svg { transform: rotate(180deg); }
+  }
+  @media print { .side-handle { display: none; } .page { padding-left: 0; } }
   /* Menu bawah di HP dan tablet. */
   .with-dock { --dock: calc(68px + env(safe-area-inset-bottom)); }
   .dock-tab { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 0.2rem; padding-bottom: 0.65rem; font-size: 11.5px; font-weight: 600; color: var(--muted); -webkit-tap-highlight-color: transparent; }
@@ -179,6 +232,8 @@
   .skel { border-radius: 8px; background: var(--plain-soft); animation: redup 1.2s ease-in-out infinite alternate; }
   dialog::backdrop { background: rgb(8 30 46 / 0.5); }
 }
+/* Layar Chat memakai seluruh ruang di samping menu. Di luar @layer supaya mengalahkan jarak bawaan halaman. */
+main:has(> .chat) { max-width: none; padding: 0 0 var(--dock); }
 @keyframes redup { to { opacity: 0.45; } }
 @keyframes naik { from { transform: translateY(100%); } }
 @media (min-width: 64rem) { .with-dock { --dock: 0px; } }
