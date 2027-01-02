@@ -20,7 +20,7 @@ template: boolean, at: string,
  */
 media: ChatMedia | null, 
 /**
- * Pesan yang dibalas (Shopee).
+ * Pesan yang dibalas.
  */
 quoted: string | null, 
 /**

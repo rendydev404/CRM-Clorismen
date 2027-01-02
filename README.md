@@ -57,6 +57,7 @@ $env:DATABASE_URL = "postgres://postgres@127.0.0.1:55442/crm_clorismen"; cargo t
 | `src/rules.rs`, `src/erp.rs` | Pemilihan pesan otomatis, pesanan dari ERP |
 | `src/media.rs` | Media di chat: menyalin, mencocokkan dengan pesannya, dan menyajikan |
 | `src/chat.rs`, `src/chatgercep.rs` | Layar Chat dan sambungan ke ChatGerCep |
+| `src/buyers.rs` | Memberi tahu AI WhatsApp apa yang dibeli customer dan pesan otomatis yang sudah ia terima, hanya saat berubah (trigger migrasi 0017) |
 | `src/live.rs` | Kabar langsung ke browser (SSE), supaya layar tidak perlu bertanya terus |
 | `src/outbox.rs` | Tanda terkirim, sampai, dan dibaca dari SendWia |
 | `src/search.rs` | Pencarian langsung di kotak atas: customer, pesanan, dan chat |

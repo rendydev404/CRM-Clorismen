@@ -5,17 +5,18 @@ const kini = () => Math.floor(Date.now() / 1000), chats = new Map(), antre = new
 // Seperti aslinya, id selalu naik, juga setelah dinyalakan ulang.
 let idPesan = Date.now(), idAntre = 1;
 const PERAN = {pelanggan: 'masuk', ai: 'ai', manusia: 'manusia'};
-const tulis = (c, peran, teks, waktu = kini()) => (c.pesan.push({id: String(++idPesan), peran, teks, waktu}), c.jumlah[PERAN[peran]]++, Object.assign(c, {cuplikan: teks.replace(/\s+/g, ' ').slice(0, 120), pengirim_akhir: peran, terakhir_pada: waktu}));
+const tulis = (c, peran, teks, waktu = kini()) => (c.pesan.push({id: String(++idPesan), peran, teks, waktu}), c.jumlah[PERAN[peran]]++, Object.assign(c, {cuplikan: teks.replace(/^↩ "[\s\S]*?"\n/, '').replace(/\s+/g, ' ').slice(0, 120), pengirim_akhir: peran, terakhir_pada: waktu}));
 const chat = (id, telepon, nama, isi) => {
   const c = {id: String(id), telepon, nama, jumlah: {masuk: 0, ai: 0, manusia: 0}, jeda: 0, bisu: false, pesan: []};
   for (const [menit, peran, teks] of isi) tulis(c, peran, teks, kini() - menit * 60);
   chats.set(c.id, c);
 };
 const p = i => `62812${String(90000000 + i * 4371).slice(0, 8)}`; // nomor yang sama dengan tools/contoh.mjs
-chat(1, p(0), 'budi', [[190, 'pelanggan', 'Halo kak, cara pakai serumnya gimana ya?'], [189, 'ai', 'Halo Kak Budi! Brightening Serum dipakai pagi dan malam setelah cuci muka:\n1. Cuci muka dengan Charcoal Soap\n2. Teteskan serum, ratakan ke wajah\n3. Pagi hari lanjutkan dengan Pro Sunscreen SPF 50++\n\nDetail produknya: https://clorismen.co.id/produk/brightening-serum.'], [180, 'pelanggan', 'oke makasih. kalau dipakai barengan sama acno gel boleh?'], [179, 'ai', 'Boleh Kak. Acno Gel dipakai malam hari di titik jerawatnya saja, setelah cuci muka.'], [12, 'pelanggan', 'sip, nanti saya coba']]);
+chat(1, p(0), 'budi', [[190, 'pelanggan', 'Halo kak, cara pakai serumnya gimana ya?'], [189, 'ai', 'Halo Kak Budi! Brightening Serum dipakai pagi dan malam setelah cuci muka:\n1. Cuci muka dengan Charcoal Soap\n2. Teteskan serum, ratakan ke wajah\n3. Pagi hari lanjutkan dengan Pro Sunscreen SPF 50++\n\nDetail produknya: https://clorismen.co.id/produk/brightening-serum.'], [180, 'pelanggan', 'oke makasih. kalau dipakai barengan sama acno gel boleh?'], [179, 'ai', 'Boleh Kak. Acno Gel dipakai malam hari di titik jerawatnya saja, setelah cuci muka.'], [12, 'pelanggan', 'sip, nanti saya coba'], [11, 'pelanggan', '↩ "Boleh Kak. Acno Gel dipakai malam hari di titik jerawatnya saja, setelah cuci muka."\nyang ini berarti nggak tiap hari ya kak?'], [10, 'ai', 'Boleh tiap malam Kak, cukup di titik yang lagi berjerawat aja 👍']]);
 chat(2, p(1), 'andi', [[46, 'pelanggan', 'Paket saya kok belum sampai ya, sudah 5 hari'], [45, 'ai', 'Sebentar ya Kak, pesanannya lagi dicek.'], [31, 'manusia', 'Halo Kak, saya bantu cek ya. Paketnya sudah di gudang kota tujuan, besok diantar kurir.'], [30, 'pelanggan', 'oh oke siap kak, terima kasih']]);
 chat(3, p(2), null, [[9, 'pelanggan', 'botolnya bocor pas sampai, bisa ditukar?']]);
 chat(4, '6285700001111', 'Dewi', [[60 * 30, 'pelanggan', 'Ini Clorismen yang di Shopee?'], [60 * 30 - 1, 'ai', 'Betul Kak, ini nomor resmi Clorismen. Ada yang bisa dibantu?']]);
+chat(50, '6285700003333', 'Rizal', [[5, 'pelanggan', 'Cara untuk pake produknya seperti step" cara pemakaian nya'], [4, 'ai', 'Oke kak, urutannya gini ya:\n\n1. Micellar Water, semprot ke kapas lalu usap ke wajah dan leher, nggak perlu dibilas\n2. Face Wash, basahi wajah, usapkan merata, bilas, lalu keringkan\n\nBody Wash-nya buat badan kak, dipakai pas mandi kayak sabun biasa'], [3, 'pelanggan', '↩ "Halo RIZAL, terima kasih sudah belanja di Clorismen! Pesanan 3 IN One Cleansing Power Face Wash, CLORISMEN MICELLAR WATER, dan Dochi Sadega Action Power Body Wash sudah kami terima. Ada pertanyaan soa"\nYg ini ka']]);
 for (let i = 5; i < 42; i++) chat(i, p(i), '', [[60 * 24 * (i - 3), 'pelanggan', 'Ada promo bulan ini kak?'], [60 * 24 * (i - 3) - 1, 'ai', 'Saat ini belum ada promo khusus Kak. Harga resminya bisa dilihat di https://clorismen.co.id']]);
 // Kontak & aturan AI: telepon -> {nama, aturan}
 const kontak = new Map([[p(2), {nama: 'Citra Gudang', aturan: 'diam'}], ['6285700009999', {nama: 'Ekspedisi J&T', aturan: 'diam'}], [p(5), {nama: 'Pelanggan setia', aturan: 'balas'}]]);
@@ -40,6 +41,7 @@ createServer(async (req, res) => {
     const ada = [...kontak].map(([telepon, k]) => ({telepon, ...k})).filter(k => (!s('aturan') || k.aturan === s('aturan')) && `${k.nama} ${k.telepon}`.toLowerCase().includes(s('cari').toLowerCase())).sort((a, b) => (a.nama ?? '~').localeCompare(b.nama ?? '~', 'id', {numeric: true}));
     return j(200, {abaikan_kontak: sakelar, jumlah: {umum: n('umum'), balas: n('balas'), diam: n('diam')}, data: ada.slice(mulai, mulai + batas), berikutnya: ada.length > mulai + batas ? mulai + batas : null, saran: mulai || s('cari') || s('aturan') ? [] : saran.filter(x => !kontak.has(x.telepon)), hp: {nomor_id: '2', label: 'clorismen cs'}});
   }
+  if (u.pathname === '/api/v1/nomor/3/pelanggan') return j(200, {disimpan: isi.data.length, dihapus: 0, dilewati: 0});
   if (u.pathname.startsWith('/api/v1/pesan/')) return j(200, antre.get(u.pathname.split('/').pop()) ?? {status: 'antre'});
   if (!m || (m[1] && !c)) return j(404, {galat: {kode: 'tidak_ditemukan', pesan: 'Percakapan tidak ditemukan.'}});
   if (!m[1]) {

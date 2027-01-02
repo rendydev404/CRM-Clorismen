@@ -73,7 +73,7 @@ fn courier_name(v: &str) -> String {
 }
 /// Judul toko online diringkas jadi nama barangnya: "[NEW] Clorismen SC Serum - Serum untuk … – 1 PCS" menjadi "SC Serum".
 /// None bila isinya hanya kode gudang ("MCT.TB"), yang tidak dikenal pembeli.
-fn short_name(title: &str) -> Option<String> {
+pub(crate) fn short_name(title: &str) -> Option<String> {
     let mut t = title.split_whitespace().collect::<Vec<_>>().join(" ").replace(['–', '—', '|'], "-");
     while let Some((_, rest)) = t.strip_prefix('[').and_then(|r| r.split_once(']')) {
         t = rest.trim().to_string();

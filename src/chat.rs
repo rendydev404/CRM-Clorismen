@@ -183,7 +183,7 @@ async fn merge_echoes(conn: &mut PgConnection, chat: i64, seen: i64) -> sqlx::Re
 }
 
 /// Pesan otomatis (`wa_messages`) yang sudah dicoba dikirim, jadi tampil di chat.
-const SHOWN: &str = "sent_at is not null and body <> '' and status <> 'sending'";
+pub(crate) const SHOWN: &str = "sent_at is not null and body <> '' and status <> 'sending'";
 /// Catat pesan otomatis terakhir tiap customer di daftar chat. ChatGerCep tidak mengenal pesan ini, dan percakapannya baru ada di sana setelah customer membalas.
 pub async fn note(db: &sqlx::PgPool, customers: &[i64]) -> sqlx::Result<()> {
     sqlx::query(sqlx::AssertSqlSafe(format!("insert into chats (phone_key, phone, crm_id, crm_at) select c.phone_key, '62' || c.phone_key, w.id, w.sent_at from customers c
@@ -350,7 +350,7 @@ pub struct ChatMessage {
     /// Foto, video, suara, atau dokumennya. `text` lalu hanya tulisan yang menyertainya.
     #[sqlx(json(nullable))]
     pub media: Option<crate::media::ChatMedia>,
-    /// Pesan yang dibalas (Shopee).
+    /// Pesan yang dibalas.
     #[sqlx(default)]
     pub quoted: Option<String>,
     /// Kartu pesanan, produk, voucher, atau kabar sistem (Shopee dan TikTok).
@@ -395,6 +395,13 @@ async fn show(_: User, State(st): State<AppState>, Path(id): Path<i64>, Query(q)
     Ok(Json(thread(&st, id, q.limit.clamp(MESSAGES, 1000)).await?))
 }
 
+/// Mesin AI menulis balasan yang mengutip pesan sebagai `↩ "pesan yang dikutip"`, lalu isinya di baris berikutnya.
+/// Kutipannya dipotong di sana setelah 200 huruf.
+fn quote(text: &str) -> Option<(String, &str)> {
+    let (quoted, text) = text.strip_prefix("↩ \"")?.split_once("\"\n")?;
+    Some((if quoted.encode_utf16().count() < 199 { quoted.into() } else { format!("{}…", quoted.trim_end()) }, text))
+}
+
 async fn thread(st: &AppState, id: i64, limit: i64) -> ApiResult<ChatThread> {
     let chat: ChatRow = sqlx::query_as(sqlx::AssertSqlSafe(format!("select {}{FROM} where ch.id = $1", columns()))).bind(id).fetch_one(&st.db).await?;
     let messages = sqlx::query_as::<_, ChatMessage>(sqlx::AssertSqlSafe(format!("select m.id, m.by, m.text, coalesce(m.error, case when o.status = 'failed' then coalesce(o.error, 'Ditolak WhatsApp tanpa keterangan.') end) as error, o.status, coalesce(o.template_id is not null, false) as template, m.at, {} as media
@@ -407,6 +414,9 @@ async fn thread(st: &AppState, id: i64, limit: i64) -> ApiResult<ChatThread> {
     messages.truncate(limit as usize);
     messages.reverse();
     for m in &mut messages {
+        if let Some((quoted, text)) = quote(&m.text) {
+            (m.quoted, m.text) = (Some(quoted), text.to_string());
+        }
         m.media = m.media.take().or_else(|| crate::media::lost(&m.text, m.at));
         if m.media.is_some() {
             m.text = crate::media::caption(&m.text).to_string();

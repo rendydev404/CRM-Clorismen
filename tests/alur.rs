@@ -613,9 +613,74 @@ async fn chatgercep() -> (ChatGercep, Chats) {
     let base = format!("http://{}", l.local_addr().unwrap());
     let r = Router::new().route("/api/v1/nomor/3/percakapan", get(list)).route("/api/v1/nomor/3/percakapan/{id}/pesan", get(messages)).route("/api/v1/nomor/3/percakapan/{id}/balas", post(reply))
         .route("/api/v1/nomor/3/percakapan/{id}", axum::routing::patch(ai)).route("/api/v1/pesan/{id}", get(state))
-        .route("/api/v1/nomor/3/kontak", get(baca).put(simpan).patch(sakelar).delete(hapus)).with_state(db.clone());
+        .route("/api/v1/nomor/3/kontak", get(baca).put(simpan).patch(sakelar).delete(hapus))
+        // Data pembeli yang diterima mesin, dicatat sebagai percakapan semu supaya bisa diperiksa uji. Nomor "ditolak" meniru gangguan.
+        .route("/api/v1/nomor/3/pelanggan", axum::routing::put(|State(db): State<Chats>, Json(b): Json<Value>| async move {
+            let rows = b["data"].as_array().unwrap().clone();
+            if rows.iter().any(|r| r["telepon"] == "6281299999999") {
+                return (StatusCode::BAD_GATEWAY, Json(json!({})));
+            }
+            let n = rows.len();
+            db.lock().unwrap().extend(rows);
+            (StatusCode::OK, Json(json!({"disimpan": n, "dihapus": 0, "dilewati": 0})))
+        })).with_state(db.clone());
     tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
     (ChatGercep { base, key: "key-uji".into(), number: "3".into() }, db)
+}
+
+#[sqlx::test]
+async fn pesanan_dikabarkan_ke_ai_saat_berubah(pool: PgPool) {
+    let (chat, got) = chatgercep().await;
+    let u = Uji::new(pool, Config { chat: Some(chat.clone()), ..Config::for_test() }).await;
+    let day = crm::period::today();
+    u.import("shopee.csv", &format!("No. Pesanan,Waktu Pesanan Dibuat,Nama Produk,Jumlah,Total Pembayaran,Nama Penerima,No. Telepon\nA,{day} 01:10,Face Wash,1,1000,Rifki,081200000001\nA,{day} 01:10,MCT.TB,1,1000,Rifki,081200000001\nB,{day} 02:00,SC Serum,1,1000,Budi,081200000002\n"), false).await;
+    let sent = || std::mem::take(&mut *got.lock().unwrap());
+    let drain = async || { while crm::buyers::push(&u.st, &chat).await.unwrap() {} };
+    drain().await;
+    let rows = sent();
+    let rifki = rows.iter().find(|r| r["telepon"] == "6281200000001").unwrap();
+    assert_eq!((rows.len(), &rifki["pesanan"][0]["produk"], rifki["pesan"].as_array().unwrap().len()), (2, &json!(["Face Wash"]), 0));
+    drain().await;
+    assert!(sent().is_empty(), "tidak ada yang berubah: tidak ada yang dikirim");
+
+    // Pesan otomatis terkirim: id WhatsApp-nya ikut, supaya pesan yang dikutip customer dikenali.
+    let run = async |q: &'static str| { sqlx::query(q).execute(&u.st.db).await.unwrap(); };
+    run("insert into wa_messages (customer_id, kind, status, body) select id, 'thanks', 'scheduled', 'Halo Rifki' from customers where phone_key = '81200000001'").await;
+    drain().await;
+    assert!(sent().is_empty(), "baru diantrekan, belum diterima customer");
+    run("update wa_messages set status = 'sent', external_id = 'wamid.A', sent_at = now()").await;
+    drain().await;
+    let rows = sent();
+    assert_eq!((rows.len(), rows[0]["pesan"][0]["id"].as_str(), rows[0]["pesan"][0]["teks"].as_str()), (1, Some("wamid.A"), Some("Halo Rifki")));
+    run("update wa_messages set status = 'read'").await;
+    drain().await;
+    assert!(sent().is_empty(), "centang biru bukan perubahan bagi AI");
+
+    // Status berubah, batal, lalu customernya dihapus.
+    run("update orders set status = 'shipped' where order_no = 'B'").await;
+    drain().await;
+    assert_eq!(sent()[0]["pesanan"][0]["status"], "sudah dikirim");
+    run("update orders set status = 'cancelled', cancelled = true where order_no = 'B'").await;
+    drain().await;
+    assert_eq!(sent()[0]["pesanan"], json!([]));
+    run("delete from customers where phone_key = '81200000001'").await;
+    drain().await;
+    assert_eq!(sent(), [json!({"telepon": "6281200000001", "pesanan": [], "pesan": []})]);
+
+    // Mesin AI terganggu: tetap di antrean. Pekerjanya terbangun oleh database, tanpa memeriksa berkala.
+    run("insert into ai_changes (phone_key) values ('81299999999')").await;
+    assert!(crm::buyers::push(&u.st, &chat).await.is_err());
+    assert_eq!(u.count("select count(*) from ai_changes").await, 1);
+    run("delete from ai_changes").await;
+    let job = tokio::spawn(crm::buyers::worker(u.st.clone()));
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    run("update orders set status = 'shipped', cancelled = false where order_no = 'B'").await;
+    for _ in 0..60 {
+        if !got.lock().unwrap().is_empty() { break }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(sent().len(), 1);
+    job.abort();
 }
 
 #[sqlx::test]
@@ -669,7 +734,7 @@ async fn chat_disalin_dibalas_dan_ai_dijeda(pool: PgPool) {
     *db.lock().unwrap() = vec![
         json!({"id": "11", "telepon": "6281234567890", "nama": "budi wa", "bot": "aktif", "jeda": 0, "m": long}),
         json!({"id": "12", "telepon": "6285700001111", "nama": "Dewi", "bot": "aktif", "jeda": 0, "m": [msg(301, "pelanggan", "halo?", now - 600)]}),
-        json!({"id": "13", "telepon": "6285700002222", "nama": null, "bot": "aktif", "jeda": 0, "m": [msg(302, "pelanggan", "lama", now - 90_000), msg(303, "ai", "ya", now - 89_990)]}),
+        json!({"id": "13", "telepon": "6285700002222", "nama": null, "bot": "aktif", "jeda": 0, "m": [msg(302, "pelanggan", "↩ \"Halo, pesanan \"Serum\" sudah kami kirim\"\nYg ini ka", now - 90_000), msg(303, "ai", "ya", now - 89_990)]}),
         json!({"id": "14", "telepon": null, "nama": "tanpa nomor", "bot": "aktif", "jeda": 0, "m": [msg(304, "pelanggan", "x", now - 99_000)]}),
     ];
     // Pesan pertama dari CRM ikut tampil di urutan waktunya.
@@ -710,7 +775,9 @@ async fn chat_disalin_dibalas_dan_ai_dijeda(pool: PgPool) {
     assert_eq!(u.count("select count(*) from chat_messages where error = 'Nomor tidak aktif.'").await, 1);
     assert_eq!(u.call("POST", &format!("/chats/{budi}/reply"), json!({"text": "  "})).await.0, StatusCode::UNPROCESSABLE_ENTITY);
     // Lewat 24 jam: tidak dicoba, supaya tidak ada pesan yang hilang diam-diam.
-    assert!(u.get(&format!("/chats/{old}")).await["reply_until"].is_null());
+    let t = u.get(&format!("/chats/{old}")).await;
+    assert!(t["reply_until"].is_null());
+    assert_eq!((t["messages"][0]["quoted"].as_str(), t["messages"][0]["text"].as_str()), (Some("Halo, pesanan \"Serum\" sudah kami kirim"), Some("Yg ini ka")), "pesan yang dikutip customer tampil terpisah");
     assert_eq!(u.call("POST", &format!("/chats/{old}/reply"), json!({"text": "halo"})).await.0, StatusCode::CONFLICT);
     for (on, ai) in [(true, "on"), (false, "paused")] {
         assert_eq!(u.call("PUT", &format!("/chats/{budi}/ai"), json!({"on": on})).await.0, StatusCode::NO_CONTENT);

@@ -166,6 +166,10 @@ pub async fn save_contacts<'a>(http: &reqwest::Client, cg: &ChatGercep, rows: im
 pub async fn delete_contacts(http: &reqwest::Client, cg: &ChatGercep, phones: &[String]) -> Result<(), Rejected> {
     call::<Value>(http, cg, Method::DELETE, &format!("/nomor/{}/kontak", cg.number), Some(json!({"telepon": phones}))).await.map(|_| ())
 }
+/// Pesanan dan pesan otomatis per pembeli, paling banyak 500. Mengganti yang lama; tanpa pesanan dan pesan = dihapus di sana.
+pub async fn save_buyers(http: &reqwest::Client, cg: &ChatGercep, rows: Vec<Value>) -> Result<(), Rejected> {
+    call::<Value>(http, cg, Method::PUT, &format!("/nomor/{}/pelanggan", cg.number), Some(json!({"data": rows}))).await.map(|_| ())
+}
 /// Sakelar umum: AI tidak membalas kontak tersimpan.
 pub async fn set_contacts_silent(http: &reqwest::Client, cg: &ChatGercep, silent: bool) -> Result<(), Rejected> {
     call::<Value>(http, cg, Method::PATCH, &format!("/nomor/{}/kontak", cg.number), Some(json!({"abaikan_kontak": silent}))).await.map(|_| ())
