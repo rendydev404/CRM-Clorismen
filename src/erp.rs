@@ -213,12 +213,13 @@ struct Bill {
     payment: serde_json::Value,
 }
 /// Salin link bayar pesanan website yang belum dibayar (untuk `buyers`). Satu permintaan, dan hanya bila memang ada pesanan seperti itu. Hasilnya jumlah
-/// pesanan yang tagihannya berubah. Setelah seminggu tidak ditanyakan lagi: link-nya sudah lama kedaluwarsa dan halaman produknya sudah tersimpan.
+/// pesanan yang tagihannya berubah. Setelah seminggu hanya yang belum pernah tersalin yang ditanyakan: link-nya sudah lama kedaluwarsa, tetapi halaman
+/// produknya masih dipakai `buyers` sampai 30 hari.
 pub async fn payments(st: &AppState) -> anyhow::Result<u64> {
     if !market::connected(st) {
         return Ok(0);
     }
-    let open: Vec<(i64, String, Option<Jsonb<serde_json::Value>>)> = sqlx::query_as("select id, order_no, payment from orders where auto and channel = 'website' and status = 'unpaid' and ordered_at > now() - interval '7 days' order by ordered_at desc, id desc limit 200")
+    let open: Vec<(i64, String, Option<Jsonb<serde_json::Value>>)> = sqlx::query_as("select id, order_no, payment from orders where auto and channel = 'website' and status = 'unpaid' and ordered_at > now() - interval '30 days' and (ordered_at > now() - interval '7 days' or payment is null) order by ordered_at desc, id desc limit 200")
         .fetch_all(&st.db).await?;
     let codes: Vec<&str> = open.iter().map(|o| o.1.as_str()).filter(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).collect();
     if codes.is_empty() {

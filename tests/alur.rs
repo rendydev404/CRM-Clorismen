@@ -1344,6 +1344,18 @@ async fn link_bayar_pesanan_website_sampai_ke_ai(pool: PgPool) {
     // Salah satunya dibayar: tidak ada lagi yang ditagih, karena ia jadi membeli.
     run("update orders set status = 'paid', cancelled = false where order_no = 'WEB-CAP5MU'").await;
     assert_eq!(sent().await[0]["tagihan"], json!([]));
+
+    // Pesanan lama yang belum pernah tersalin ditanyakan sekali, untuk halaman produknya.
+    run("insert into customers (phone_key, name, phone, channel) values ('81200000002', 'Wati', '081200000002', 'website')").await;
+    run("insert into orders (channel, order_no, customer_id, total, ordered_at, status, cancelled, auto) select 'website', v.no, c.id, 79000, now() - v.ago, 'unpaid', true, true
+        from customers c, (values ('WEB-TUA333', interval '20 days'), ('WEB-BASI44', interval '40 days')) v(no, ago) where c.phone_key = '81200000002'").await;
+    db.lock().unwrap()["down"] = json!(false);
+    db.lock().unwrap()["bills"] = json!([bill("WEB-EN9ZCE", Some("https://bayar.test/s2")), bill("WEB-TUA333", None)]);
+    calls();
+    assert_eq!((crm::erp::payments(&u.st).await.unwrap(), crm::erp::payments(&u.st).await.unwrap()), (1, 0));
+    assert_eq!(calls(), [json!("GET /api/crm/payments?codes=WEB-EN9ZCE,WEB-TUA333"), json!("GET /api/crm/payments?codes=WEB-EN9ZCE")]);
+    let rows = sent().await;
+    assert_eq!((rows.len(), &rows[0]["tagihan"][0]["bayar"], &rows[0]["tagihan"][0]["produk"][0]["link"]), (1, &json!(null), &json!("https://clorismen.test/produk/serum")));
 }
 
 #[sqlx::test]
