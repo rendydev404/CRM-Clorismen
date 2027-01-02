@@ -52,10 +52,11 @@ fn context(b: Buyer) -> Value {
     json!({"telepon": format!("62{}", b.phone_key), "pesanan": orders, "pesan": b.messages.0})
 }
 
+/// ERP membiarkan pesanan "dikemas" walau resinya sudah terbit; seperti di rules.rs, yang punya resi dianggap sudah dikirim.
 /// Kirim satu kelompok. false = antreannya sudah kosong.
 pub async fn push(st: &AppState, c: &ChatGercep) -> anyhow::Result<bool> {
     let rows: Vec<Buyer> = sqlx::query_as(AssertSqlSafe(format!("select q.phone_key, q.at,
-            coalesce((select json_agg(o) from (select extract(epoch from o.ordered_at)::bigint as at, o.status, array(select i.name from order_items i where i.order_id = o.id order by i.id) as items
+            coalesce((select json_agg(o) from (select extract(epoch from o.ordered_at)::bigint as at, case when o.status = 'packed' and o.tracking <> '' then 'shipped' else o.status end as status, array(select i.name from order_items i where i.order_id = o.id order by i.id) as items
                 from orders o where o.customer_id = c.id and (not o.cancelled or o.status = 'unpaid') order by o.ordered_at desc, o.id desc limit 5) o), '[]') as orders,
             coalesce((select json_agg(w) from (select external_id as id, extract(epoch from sent_at)::bigint as waktu, body as teks
                 from wa_messages where customer_id = c.id and {SHOWN} and status <> 'failed' order by sent_at desc, id desc limit 6) w), '[]') as messages

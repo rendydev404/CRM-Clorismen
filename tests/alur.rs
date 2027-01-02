@@ -660,6 +660,12 @@ async fn pesanan_dikabarkan_ke_ai_saat_berubah(pool: PgPool) {
     run("update orders set status = 'shipped' where order_no = 'B'").await;
     drain().await;
     assert_eq!(sent()[0]["pesanan"][0]["status"], "sudah dikirim");
+    run("update orders set status = 'packed' where order_no = 'B'").await;
+    drain().await;
+    assert_eq!(sent()[0]["pesanan"][0]["status"], "sedang dikemas");
+    run("update orders set tracking = 'JX1' where order_no = 'B'").await;
+    drain().await;
+    assert_eq!(sent()[0]["pesanan"][0]["status"], "sudah dikirim", "resinya sudah terbit");
     run("update orders set status = 'cancelled', cancelled = true where order_no = 'B'").await;
     drain().await;
     assert_eq!(sent()[0]["pesanan"], json!([]));
