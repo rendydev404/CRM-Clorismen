@@ -40,4 +40,8 @@ ai_silent: boolean,
 /**
  * Sebab chat Shopee atau TikTok ini diserahkan ke admin.
  */
-reason: string | null, };
+reason: string | null, 
+/**
+ * Alamat foto profilnya di CRM. null = tidak ada, atau WhatsApp (tidak memberikannya).
+ */
+avatar: string | null, };

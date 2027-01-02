@@ -112,7 +112,7 @@ export default function Chat() {
               {d.rows.map((r) => (
                 <li key={r.id}>
                   <Link to="/chat" search={{ ...s, id: r.id }} className="chat-row" aria-current={r.id === s.id ? 'true' : undefined}>
-                    <Avatar name={r.name} shop={r.shop} />
+                    <Avatar name={r.name} shop={r.shop} photo={r.avatar} />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-baseline gap-2">
                         <span className="truncate text-[14px] font-semibold">{r.name}</span>
@@ -153,12 +153,14 @@ export default function Chat() {
   )
 }
 
-/** Huruf pertama nama, dengan logo kanalnya di sudut. */
-function Avatar({ name, shop, small }: { name: string; shop: string; small?: boolean }) {
+/** Foto profilnya, atau huruf pertama nama bila tidak ada (juga selama fotonya dimuat). Logo kanalnya di sudut. */
+function Avatar({ name, shop, photo, small }: { name: string; shop: string; photo: string | null; small?: boolean }) {
+  const [broken, setBroken] = useState<string | null>(null)
   return (
     <span className="relative shrink-0">
-      <span aria-hidden className={cx('grid place-items-center rounded-[13px] bg-(--plain-soft) font-semibold text-muted', small ? 'size-10 text-[15px]' : 'size-11 text-[16px]')}>
+      <span aria-hidden className={cx('relative grid place-items-center overflow-hidden rounded-[13px] bg-(--plain-soft) font-semibold text-muted', small ? 'size-10 text-[15px]' : 'size-11 text-[16px]')}>
         {(name.match(/[\p{L}\d]/u)?.[0] ?? '?').toUpperCase()}
+        {photo && photo !== broken && <img src={photo} alt="" width={96} height={96} loading="lazy" decoding="async" onError={() => setBroken(photo)} className="absolute inset-0 size-full object-cover" />}
       </span>
       <span className="avatar-logo">
         <Logo shop={shop} size={13} label />
@@ -244,7 +246,7 @@ function Thread({ id }: { id: number }) {
     <section aria-label={`Chat dengan ${d.chat.name}`} data-tour="chat-thread" className="flex min-h-0 min-w-0 flex-col">
       <header className="flex items-center gap-3 border-b px-4 py-3 sm:px-6">
         {back}
-        <Avatar small name={d.chat.name} shop={d.chat.shop} />
+        <Avatar small name={d.chat.name} shop={d.chat.shop} photo={d.chat.avatar} />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-[15.5px] leading-snug">
             {c ? (

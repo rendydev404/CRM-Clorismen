@@ -1299,6 +1299,68 @@ async fn erp_api() -> (String, std::sync::Arc<std::sync::Mutex<Value>>) {
 }
 
 #[sqlx::test]
+async fn foto_profil_toko_disalin_kecil_dan_mengikuti_pembeli(pool: PgPool) {
+    type Hits = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+    let hits = Hits::default();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cdn = format!("http://{}", l.local_addr().unwrap());
+    let app = Router::new().route("/{file}", get(|State(h): State<Hits>, Path(file): Path<String>| async move {
+        h.lock().unwrap().push(file.clone());
+        match file.as_str() {
+            "hangus" => StatusCode::FORBIDDEN.into_response(),
+            "gangguan" => StatusCode::BAD_GATEWAY.into_response(),
+            "halaman" => "<html>".into_response(),
+            _ => {
+                let mut png = std::io::Cursor::new(vec![]);
+                image::RgbImage::from_pixel(640, 640, image::Rgb([file.len() as u8, 90, 160])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+                png.into_inner().into_response()
+            }
+        }
+    })).with_state(hits.clone());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+
+    let (base, db) = erp_api().await;
+    let u = Uji::new(pool, Config { erp_api: Some(base), ..Config::for_test() }).await;
+    let sync = async |shopee: &str, tiktok: &str| {
+        {
+            let mut db = db.lock().unwrap();
+            for (i, url) in [shopee, tiktok].iter().enumerate() {
+                db["rows"][i]["avatar"] = json!(if url.is_empty() { String::new() } else { format!("{cdn}/{url}") });
+            }
+        }
+        crm::market::pull(&u.st).await.unwrap();
+        let n = crm::avatar::copy(&u.st).await.unwrap();
+        let rows = u.get("/chats").await["rows"].clone();
+        let hit = std::mem::take(&mut *hits.lock().unwrap());
+        (n, [rows[0]["avatar"].as_str().map(String::from), rows[1]["avatar"].as_str().map(String::from)], hit.len())
+    };
+    let (n, [budi, fajar], hit) = sync("", "foto?x-expires=1").await;
+    assert_eq!((n, budi, hit), (1, None, 1), "tanpa foto tetap inisial");
+    let first = fajar.unwrap();
+    assert!(first.starts_with("/avatar/8?v="), "{first}");
+    let res = u.app.clone().oneshot(Request::get(&first).header("cookie", &u.cookie).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!((res.status(), res.headers()["content-type"].to_str().unwrap(), res.headers()["cache-control"].to_str().unwrap().contains("immutable")), (StatusCode::OK, "image/jpeg", true));
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+    assert!(bytes.len() < 3_000, "{} byte", bytes.len());
+    let anon = u.app.clone().oneshot(Request::get(&first).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(anon.status(), StatusCode::UNAUTHORIZED, "hanya untuk yang masuk");
+
+    // Alamat TikTok selalu bertanda tangan baru: foto yang sama tidak diunduh lagi, yang berganti diunduh dan alamatnya ikut berganti.
+    let (n, [_, same], hit) = sync("", "foto?x-expires=2").await;
+    assert_eq!((n, same.as_deref(), hit), (0, Some(first.as_str()), 0));
+    let (n, [_, new], hit) = sync("", "foto-baru?x-expires=3").await;
+    assert!((n, hit) == (1, 1) && new.is_some() && new.as_deref() != Some(first.as_str()));
+    // Dihapus pembelinya: kembali ke inisial.
+    assert_eq!(sync("", "").await, (0, [None, None], 0));
+
+    // Alamat hangus atau bukan gambar tidak diulang sampai ada alamat baru. Gangguan sesaat dicoba lagi di kabar berikutnya.
+    assert_eq!(sync("hangus?a=1", "halaman").await, (0, [None, None], 2));
+    assert_eq!(sync("hangus?a=1", "halaman").await.2, 0);
+    assert_eq!(sync("hangus?a=2", "gangguan").await.2, 2);
+    assert_eq!(sync("hangus?a=2", "gangguan").await.2, 1);
+}
+
+#[sqlx::test]
 async fn chat_shopee_dan_tiktok_ditarik_dari_erp(pool: PgPool) {
     let (base, db) = erp_api().await;
     let u = Uji::new(pool, Config { erp_api: Some(base), ..Config::for_test() }).await;

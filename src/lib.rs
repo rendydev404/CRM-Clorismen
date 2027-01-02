@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod avatar;
 pub mod buyers;
 pub mod channel;
 pub mod chat;
@@ -50,6 +51,7 @@ pub fn app(st: AppState) -> Router {
         .route("/healthz", get(health))
         // Di luar /api: berkasnya tidak dimampatkan ulang, boleh disimpan browser, dan boleh lama.
         .route("/media/{id}", get(media::serve))
+        .route("/avatar/{id}", get(avatar::serve))
         .fallback(web::serve)
         .layer(set(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(set(header::X_FRAME_OPTIONS, "DENY"))

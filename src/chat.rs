@@ -266,9 +266,11 @@ pub struct ChatRow {
     pub ai_silent: bool,
     /// Sebab chat Shopee atau TikTok ini diserahkan ke admin.
     pub reason: Option<String>,
+    /// Alamat foto profilnya di CRM. null = tidak ada, atau WhatsApp (tidak memberikannya).
+    pub avatar: Option<String>,
 }
 fn columns() -> String {
-    format!("ch.id, 'whatsapp' as shop, null::text as reason, coalesce(nullif(c.name, 'Customer'), nullif(ch.contact_name, ''), nullif(ch.name, ''), ch.phone) as name, ch.phone, c.id as customer_id, coalesce(left(regexp_replace(w.body, '\\s+', ' ', 'g'), 120), (select {word} || case when d.caption = '' then '' else ': ' || left(d.caption, 100) end from (select m.id from chat_messages m where m.chat_id = ch.id order by m.id desc limit 1) m join chat_media d on d.chat_message_id = m.id), ch.snippet) as snippet,
+    format!("ch.id, 'whatsapp' as shop, null::text as reason, null::text as avatar, coalesce(nullif(c.name, 'Customer'), nullif(ch.contact_name, ''), nullif(ch.name, ''), ch.phone) as name, ch.phone, c.id as customer_id, coalesce(left(regexp_replace(w.body, '\\s+', ' ', 'g'), 120), (select {word} || case when d.caption = '' then '' else ': ' || left(d.caption, 100) end from (select m.id from chat_messages m where m.chat_id = ch.id order by m.id desc limit 1) m join chat_media d on d.chat_message_id = m.id), ch.snippet) as snippet,
         case when w.id is null then coalesce(ch.last_by, 'crm') else 'crm' end as last_by, coalesce(ch.sort_at, now()) as last_at, ch.remote_id is not null as started,
         coalesce(w.status, (select o.status from (select m.id from chat_messages m where m.chat_id = ch.id order by m.id desc limit 1) m join wa_outbox o on o.chat_message_id = m.id where ch.last_by <> 'customer')) as last_status, ({WAITING}) is true as waiting,
         case when ch.ai = 'paused' and ch.paused_until <= now() then 'on' else ch.ai end as ai, ch.paused_until, ch.contact_rule, ch.ai_silent", word = crate::media::WORD)

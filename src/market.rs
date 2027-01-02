@@ -24,6 +24,9 @@ struct Row {
     id: i64,
     shop: String,
     name: String,
+    /// Kosong = pembelinya tidak memasang foto. Tidak ada = ERP versi lama.
+    #[serde(default)]
+    avatar: String,
     ai: bool,
     reason: Option<String>,
     waiting: bool,
@@ -149,10 +152,10 @@ pub async fn pull(st: &AppState) -> ApiResult<u64> {
     }
 }
 async fn save(db: impl sqlx::PgExecutor<'_>, r: &Row) -> sqlx::Result<u64> {
-    Ok(sqlx::query("insert into market_chats as m (id, shop, name, ai, reason, waiting, snippet, last_by, last_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-        on conflict (id) do update set name = excluded.name, ai = excluded.ai, reason = excluded.reason, waiting = excluded.waiting, snippet = excluded.snippet, last_by = excluded.last_by, last_at = excluded.last_at
-            where (m.name, m.ai, m.reason, m.waiting, m.snippet, m.last_by, m.last_at) is distinct from (excluded.name, excluded.ai, excluded.reason, excluded.waiting, excluded.snippet, excluded.last_by, excluded.last_at)")
-        .bind(r.id).bind(&r.shop).bind(&r.name).bind(r.ai).bind(&r.reason).bind(r.waiting).bind(&r.snippet).bind(&r.last_by).bind(r.last_at).execute(db).await?.rows_affected())
+    Ok(sqlx::query("insert into market_chats as m (id, shop, name, ai, reason, waiting, snippet, last_by, last_at, avatar) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        on conflict (id) do update set name = excluded.name, ai = excluded.ai, reason = excluded.reason, waiting = excluded.waiting, snippet = excluded.snippet, last_by = excluded.last_by, last_at = excluded.last_at, avatar = excluded.avatar
+            where (m.name, m.ai, m.reason, m.waiting, m.snippet, m.last_by, m.last_at, m.avatar) is distinct from (excluded.name, excluded.ai, excluded.reason, excluded.waiting, excluded.snippet, excluded.last_by, excluded.last_at, excluded.avatar)")
+        .bind(r.id).bind(&r.shop).bind(&r.name).bind(r.ai).bind(&r.reason).bind(r.waiting).bind(&r.snippet).bind(&r.last_by).bind(r.last_at).bind(&r.avatar).execute(db).await?.rows_affected())
 }
 
 /// Menarik begitu ERP mengabari. Yang gagal dicoba lagi semenit kemudian.
@@ -162,9 +165,16 @@ pub async fn worker(st: AppState) {
     }
     loop {
         let rest = match pull(&st).await {
-            Ok(0) => SAFETY,
-            Ok(_) => {
-                st.tell("chat");
+            Ok(n) => {
+                if n > 0 {
+                    st.tell("chat");
+                }
+                // Chatnya tampil dulu, fotonya menyusul.
+                match crate::avatar::copy(&st).await {
+                    Ok(0) => {}
+                    Ok(_) => st.tell("chat"),
+                    Err(e) => tracing::warn!("foto profil: {e:#}"),
+                }
                 SAFETY
             }
             Err(e) => {
@@ -183,16 +193,16 @@ pub async fn waiting(db: &PgPool) -> sqlx::Result<i64> {
 /// Bentuknya sama dengan chat WhatsApp. Id negatif membedakannya.
 fn columns() -> String {
     format!("-id as id, shop, name, '' as phone, null::bigint as customer_id, snippet, last_by, last_at, null::text as last_status, ({WAITING}) as waiting, true as started, case when ai then 'on' else 'paused' end as ai,
-        null::timestamptz as paused_until, null::text as contact_rule, false as ai_silent, reason")
+        null::timestamptz as paused_until, null::text as contact_rule, false as ai_silent, reason, {avatar} as avatar", avatar = crate::avatar::PATH)
 }
 /// Daftar terbaru dulu. `shop`: "shopee" atau "tiktok" (kedua tokonya); kosong = semua.
 pub async fn list(db: &PgPool, shop: &str, waiting: bool, text: &str, limit: i64) -> sqlx::Result<Vec<ChatRow>> {
     let shops: &[&str] = match shop { "shopee" => &["shopee"], "tiktok" => &["tiktok", "tiktok2"], _ => &["shopee", "tiktok", "tiktok2"] };
-    sqlx::query_as(sqlx::AssertSqlSafe(format!("select {} from market_chats where shop = any($1) and (not $2 or {WAITING}) and ($3 = '' or name ilike $4) order by last_at desc, id desc limit $5", columns())))
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("select {} from market_chats m where shop = any($1) and (not $2 or {WAITING}) and ($3 = '' or name ilike $4) order by last_at desc, id desc limit $5", columns())))
         .bind(shops).bind(waiting).bind(text).bind(crate::customers::like(text)).bind(limit).fetch_all(db).await
 }
 async fn row(db: &PgPool, id: i64) -> sqlx::Result<ChatRow> {
-    sqlx::query_as(sqlx::AssertSqlSafe(format!("select {} from market_chats where id = $1", columns()))).bind(id).fetch_one(db).await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("select {} from market_chats m where id = $1", columns()))).bind(id).fetch_one(db).await
 }
 
 /// Media dari marketplace dibuka browser langsung dari alamat aslinya (yang diizinkan ada di CSP, lib.rs).
