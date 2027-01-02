@@ -25,7 +25,7 @@ Mengubah tampilan: biarkan server menyala, lalu `pnpm dev` di folder `web` dan b
 
 ## Pesan otomatis dan ERP
 
-`src/rules.rs` memuat empat jenis pesan (belum dibayar, barang dikirim, terima kasih, ajakan beli lagi) beserta syaratnya; keterangannya di layar ada di `web/src/lib/rules.ts`. `src/erp.rs` membaca pesanan yang berubah dari database ERP dengan akun baca-saja (`ERP_DATABASE_URL`), begitu ERP mengabari lewat webhook `/api/webhooks/erp` (rahasianya `ERP_WEBHOOK_SECRET`, isi kabarnya tanpa data customer). Tanpa rahasia itu ERP diperiksa tiap menit. Nomor yang disensor toko dilewati. Ujinya butuh MySQL kosong: isi `ERP_TEST_URL`, tanpa itu dilewati.
+`src/rules.rs` memuat empat jenis pesan (belum dibayar, barang dikirim, terima kasih, ajakan beli lagi) beserta syaratnya; keterangannya di layar ada di `web/src/lib/rules.ts`. `src/erp.rs` membaca pesanan yang berubah dari database ERP dengan akun baca-saja (`ERP_DATABASE_URL`), begitu ERP mengabari lewat webhook `/api/webhooks/erp` (rahasianya `ERP_WEBHOOK_SECRET`, isi kabarnya tanpa data customer). Tanpa rahasia itu ERP diperiksa tiap menit. Nomor yang disensor toko dilewati. Link bayar pesanan website yang belum dibayar ditanyakan ke API ERP (`/api/crm/payments`) dalam putaran yang sama dan diteruskan ke AI WhatsApp (`src/buyers.rs`), yang memberi link itu selama masih berlaku dan halaman produknya bila sudah kedaluwarsa. Ujinya butuh MySQL kosong: isi `ERP_TEST_URL`, tanpa itu dilewati.
 
 ## Layar Chat
 

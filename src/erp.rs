@@ -1,6 +1,6 @@
 //! Pesanan dari database ERP Clorismen, dibaca saja dan hanya yang berubah. Nomor yang disensor toko (Shopee, TikTok, Lazada) dilewati di sana,
 //! karena tanpa nomor HP orangnya tidak bisa dikenali maupun dihubungi.
-use crate::{auth::User, error::{ApiResult, AppError}, imports::parse::{Item, ParsedOrder}, phone, rules, state::AppState, wa};
+use crate::{auth::User, error::{ApiResult, AppError}, imports::parse::{Item, ParsedOrder}, market, phone, rules, state::AppState, wa};
 use axum::{Json, Router, body::Bytes, extract::State, http::{HeaderMap, StatusCode}, routing::{get, post}};
 use chrono::{DateTime, FixedOffset, NaiveDateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
@@ -202,6 +202,37 @@ pub async fn prune(db: &PgPool, erp: &MySqlPool) -> anyhow::Result<u64> {
     Ok(sqlx::query("delete from orders where erp_id is not null and channel in ('retail', 'seller', 'website') and erp_id <> all($1)").bind(ids).execute(db).await?.rows_affected())
 }
 
+#[derive(Deserialize)]
+struct Bills {
+    rows: Vec<Bill>,
+}
+#[derive(Deserialize)]
+struct Bill {
+    code: String,
+    #[serde(flatten)]
+    payment: serde_json::Value,
+}
+/// Salin link bayar pesanan website yang belum dibayar (untuk `buyers`). Satu permintaan, dan hanya bila memang ada pesanan seperti itu. Hasilnya jumlah
+/// pesanan yang tagihannya berubah. Setelah seminggu tidak ditanyakan lagi: link-nya sudah lama kedaluwarsa dan halaman produknya sudah tersimpan.
+pub async fn payments(st: &AppState) -> anyhow::Result<u64> {
+    if !market::connected(st) {
+        return Ok(0);
+    }
+    let open: Vec<(i64, String, Option<Jsonb<serde_json::Value>>)> = sqlx::query_as("select id, order_no, payment from orders where auto and channel = 'website' and status = 'unpaid' and ordered_at > now() - interval '7 days' order by ordered_at desc, id desc limit 200")
+        .fetch_all(&st.db).await?;
+    let codes: Vec<&str> = open.iter().map(|o| o.1.as_str()).filter(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).collect();
+    if codes.is_empty() {
+        return Ok(0);
+    }
+    let got: Bills = market::ask(st, reqwest::Method::GET, format!("/api/crm/payments?codes={}", codes.join(",")), None).await.map_err(|e| anyhow::anyhow!("tagihan website: {e:?}"))?;
+    let new: HashMap<String, serde_json::Value> = got.rows.into_iter().map(|b| (b.code, b.payment)).collect();
+    let (ids, bills): (Vec<i64>, Vec<Jsonb<&serde_json::Value>>) = open.iter().filter_map(|(id, code, old)| new.get(code).filter(|n| old.as_ref().map(|o| &o.0) != Some(n)).map(|n| (*id, Jsonb(n)))).unzip();
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    Ok(sqlx::query("update orders o set payment = t.p from unnest($1::bigint[], $2::jsonb[]) t(id, p) where o.id = t.id").bind(ids).bind(bills).execute(&st.db).await?.rows_affected())
+}
+
 /// Tanpa kabar dari ERP selama ini, tetap disamakan sekali untuk kabar yang tidak sampai.
 const SAFETY: Duration = Duration::from_secs(6 * 3600);
 /// Aturan pesan juga bergantung waktu (misalnya 30 hari setelah belanja), jadi antrean disusun ulang paling lambat tiap jam. Hanya database sendiri.
@@ -245,6 +276,11 @@ pub async fn worker(st: AppState) {
             let note = async { keep(&mut *st.db.acquire().await?, "erp_sync", json!({"at": Utc::now(), "error": error})).await }.await;
             if let Err(e) = note {
                 tracing::error!("ERP: {e}");
+            }
+            // Gangguan di sini tidak menahan pesanannya; dicoba lagi bersama pembacaan berikutnya.
+            if !failed && let Err(e) = payments(&st).await {
+                tracing::warn!("{e:#}");
+                failed = true;
             }
             st.tell("erp");
         }

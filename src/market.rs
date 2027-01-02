@@ -93,18 +93,20 @@ pub fn connected(st: &AppState) -> bool {
     st.cfg.erp_api.is_some() && st.cfg.erp_webhook_secret.is_some()
 }
 
-/// Panggil ERP. Tanda tangannya mencakup metode, alamat, dan isi, dengan rahasia yang sama dengan webhook ERP.
 async fn call<T: DeserializeOwned>(st: &AppState, method: Method, path: &str, body: Option<Value>) -> ApiResult<T> {
+    ask(st, method, format!("/api/crm/chat{path}"), body).await
+}
+/// Panggil ERP. Tanda tangannya mencakup metode, alamat, dan isi, dengan rahasia yang sama dengan webhook ERP.
+pub async fn ask<T: DeserializeOwned>(st: &AppState, method: Method, path: String, body: Option<Value>) -> ApiResult<T> {
     let (Some(base), Some(secret)) = (&st.cfg.erp_api, &st.cfg.erp_webhook_secret) else {
         return Err(AppError::bad("Chat Shopee dan TikTok belum disambungkan ke ERP di server."));
     };
-    let path = format!("/api/crm/chat{path}");
     let body = body.map(|b| b.to_string()).unwrap_or_default();
     let t = Utc::now().timestamp();
     let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).map_err(anyhow::Error::from)?;
     mac.update(format!("{t}.{method} {path}\n{body}").as_bytes());
     let down = |e: reqwest::Error| {
-        tracing::warn!("ERP chat: {e}");
+        tracing::warn!("API ERP: {e}");
         AppError::bad(DOWN)
     };
     let r = st.http.request(method, format!("{base}{path}")).timeout(Duration::from_secs(30)).header("accept", "application/json").header("content-type", "application/json")
@@ -113,7 +115,7 @@ async fn call<T: DeserializeOwned>(st: &AppState, method: Method, path: &str, bo
     let bytes = r.bytes().await.map_err(down)?;
     if status.is_success() {
         return serde_json::from_slice(&bytes).map_err(|e| {
-            tracing::error!("ERP chat: jawaban tidak dikenali: {e}");
+            tracing::error!("API ERP: jawaban tidak dikenali: {e}");
             AppError::bad(DOWN)
         });
     }
@@ -123,7 +125,7 @@ async fn call<T: DeserializeOwned>(st: &AppState, method: Method, path: &str, bo
     // Hanya penjelasan yang memang ditulis ERP untuk pengguna yang diteruskan.
     let told = serde_json::from_slice::<Value>(&bytes).ok().and_then(|j| j["message"].as_str().map(str::to_string)).filter(|m| matches!(status.as_u16(), 422 | 502) && !m.is_empty());
     Err(AppError::bad(told.unwrap_or_else(|| {
-        tracing::error!("ERP chat: HTTP {status}");
+        tracing::error!("API ERP: HTTP {status}");
         DOWN.into()
     })))
 }

@@ -19,11 +19,33 @@ struct Order {
     status: Option<String>,
     items: Vec<String>,
 }
+/// Pesanan website yang belum dibayar. `payment` dari ERP (lihat `erp::payments`), kosong bila belum sempat ditanyakan.
+#[derive(Deserialize)]
+struct Bill {
+    no: String,
+    at: i64,
+    total: i64,
+    items: Vec<String>,
+    payment: Option<Payment>,
+}
+#[derive(Deserialize)]
+struct Payment {
+    url: Option<String>,
+    until: Option<i64>,
+    total: i64,
+    items: Vec<PaymentItem>,
+}
+#[derive(Deserialize)]
+struct PaymentItem {
+    name: String,
+    link: Option<String>,
+}
 #[derive(sqlx::FromRow)]
 struct Buyer {
     phone_key: String,
     at: DateTime<Utc>,
     orders: Json<Vec<Order>>,
+    bills: Json<Vec<Bill>>,
     messages: Json<Vec<Value>>,
 }
 
@@ -37,6 +59,14 @@ fn status(v: Option<&str>) -> &'static str {
         _ => "",
     }
 }
+/// Link bayar dan batas waktunya dikirim bersama: mesin AI yang menilai masih berlaku atau tidak, tepat saat menjawab.
+fn bill(b: Bill) -> Value {
+    let (total, url, until, items) = match b.payment {
+        Some(p) => (p.total, p.url, p.until, p.items.into_iter().map(|i| json!({"nama": i.name, "link": i.link})).collect()),
+        None => (b.total, None, None, b.items.into_iter().map(|n| json!({"nama": n, "link": null})).collect::<Vec<_>>()),
+    };
+    json!({"nomor": b.no, "waktu": b.at, "total": total, "produk": items, "bayar": url, "sampai": until})
+}
 fn context(b: Buyer) -> Value {
     let mut orders = b.orders.0;
     // Kode gudang ("MCT.TB") tidak berarti apa-apa bagi pembeli maupun AI.
@@ -49,7 +79,7 @@ fn context(b: Buyer) -> Value {
         orders.retain(|o| o.status.as_deref() != Some("unpaid"));
     }
     let orders: Vec<Value> = orders.iter().map(|o| json!({"waktu": o.at, "status": status(o.status.as_deref()), "produk": o.items})).collect();
-    json!({"telepon": format!("62{}", b.phone_key), "pesanan": orders, "pesan": b.messages.0})
+    json!({"telepon": format!("62{}", b.phone_key), "pesanan": orders, "tagihan": b.bills.0.into_iter().map(bill).collect::<Vec<_>>(), "pesan": b.messages.0})
 }
 
 /// ERP membiarkan pesanan "dikemas" walau resinya sudah terbit; seperti di rules.rs, yang punya resi dianggap sudah dikirim.
@@ -58,6 +88,9 @@ pub async fn push(st: &AppState, c: &ChatGercep) -> anyhow::Result<bool> {
     let rows: Vec<Buyer> = sqlx::query_as(AssertSqlSafe(format!("select q.phone_key, q.at,
             coalesce((select json_agg(o) from (select extract(epoch from o.ordered_at)::bigint as at, case when o.status = 'packed' and o.tracking <> '' then 'shipped' else o.status end as status, array(select i.name from order_items i where i.order_id = o.id order by i.id) as items
                 from orders o where o.customer_id = c.id and (not o.cancelled or o.status = 'unpaid') order by o.ordered_at desc, o.id desc limit 5) o), '[]') as orders,
+            coalesce((select json_agg(o) from (select o.order_no as no, extract(epoch from o.ordered_at)::bigint as at, o.total, o.payment, array(select i.name from order_items i where i.order_id = o.id order by i.id) as items
+                from orders o where o.customer_id = c.id and o.channel = 'website' and o.status = 'unpaid' and o.ordered_at > now() - interval '30 days'
+                    and not exists (select 1 from orders n where n.customer_id = c.id and not n.cancelled and n.ordered_at >= o.ordered_at) order by o.ordered_at desc, o.id desc limit 3) o), '[]') as bills,
             coalesce((select json_agg(w) from (select external_id as id, extract(epoch from sent_at)::bigint as waktu, body as teks
                 from wa_messages where customer_id = c.id and {SHOWN} and status <> 'failed' order by sent_at desc, id desc limit 6) w), '[]') as messages
         from (select phone_key, at from ai_changes order by at limit $1) q left join customers c on c.phone_key = q.phone_key"))).bind(BATCH).fetch_all(&st.db).await?;
@@ -113,7 +146,7 @@ mod tests {
     #[test]
     fn yang_dikirim_hanya_barang_yang_dikenal_pembeli() {
         let order = |at, status: Option<&str>, items: &[&str]| Order { at, status: status.map(String::from), items: items.iter().map(|s| s.to_string()).collect() };
-        let send = |orders| context(Buyer { phone_key: "812".into(), at: Utc::now(), orders: Json(orders), messages: Json(vec![]) })["pesanan"].clone();
+        let send = |orders| context(Buyer { phone_key: "812".into(), at: Utc::now(), orders: Json(orders), bills: Json(vec![]), messages: Json(vec![]) })["pesanan"].clone();
         assert_eq!(send(vec![order(3, Some("unpaid"), &["Body Wash"]), order(2, Some("shipped"), &["Face Wash", "MCT.TB"]), order(1, None, &["CCS.N"])]), json!([{"waktu": 2, "status": "sudah dikirim", "produk": ["Face Wash"]}]));
         assert_eq!(send(vec![order(3, Some("unpaid"), &["Body Wash"])]), json!([{"waktu": 3, "status": "belum dibayar", "produk": ["Body Wash"]}]));
     }

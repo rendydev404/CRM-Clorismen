@@ -671,7 +671,7 @@ async fn pesanan_dikabarkan_ke_ai_saat_berubah(pool: PgPool) {
     assert_eq!(sent()[0]["pesanan"], json!([]));
     run("delete from customers where phone_key = '81200000001'").await;
     drain().await;
-    assert_eq!(sent(), [json!({"telepon": "6281200000001", "pesanan": [], "pesan": []})]);
+    assert_eq!(sent(), [json!({"telepon": "6281200000001", "pesanan": [], "tagihan": [], "pesan": []})]);
 
     // Mesin AI terganggu: tetap di antrean. Pekerjanya terbangun oleh database, tanpa memeriksa berkala.
     run("insert into ai_changes (phone_key) values ('81299999999')").await;
@@ -1267,6 +1267,10 @@ async fn erp_api() -> (String, std::sync::Arc<std::sync::Mutex<Value>>) {
         if db["down"] == true {
             return (StatusCode::BAD_GATEWAY, axum::Json(json!({"message": "Ditolak Shopee. Pembeli sudah lama diam."}))).into_response();
         }
+        if let Some(codes) = path.strip_prefix("/api/crm/payments?codes=") {
+            let rows: Vec<Value> = db["bills"].as_array().into_iter().flatten().filter(|b| codes.split(',').any(|c| b["code"] == c)).cloned().collect();
+            return axum::Json(json!({"rows": rows})).into_response();
+        }
         let path = path.trim_start_matches("/api/crm/chat").to_string();
         if path.starts_with('?') {
             let at: i64 = path.split(['=', '&']).nth(1).unwrap().parse().unwrap();
@@ -1296,6 +1300,50 @@ async fn erp_api() -> (String, std::sync::Arc<std::sync::Mutex<Value>>) {
     let app = Router::new().fallback(answer).with_state(db.clone());
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
     (base, db)
+}
+
+/// Link bayar pesanan website sampai ke AI bersama batas waktunya, dan hanya dikirim lagi bila berubah.
+#[sqlx::test]
+async fn link_bayar_pesanan_website_sampai_ke_ai(pool: PgPool) {
+    let (chat, got) = chatgercep().await;
+    let (base, db) = erp_api().await;
+    let u = Uji::new(pool, Config { chat: Some(chat.clone()), erp_api: Some(base), ..Config::for_test() }).await;
+    let run = async |q: &'static str| { sqlx::query(q).execute(&u.st.db).await.unwrap(); };
+    let calls = || std::mem::take(db.lock().unwrap()["calls"].as_array_mut().unwrap());
+    let sent = async || { while crm::buyers::push(&u.st, &chat).await.unwrap() {} std::mem::take(&mut *got.lock().unwrap()) };
+    assert_eq!(crm::erp::payments(&u.st).await.unwrap(), 0);
+    assert!(calls().is_empty(), "tidak ada yang belum dibayar: ERP tidak ditanya");
+
+    run("insert into customers (phone_key, name, phone, channel) values ('81200000001', 'Muhammad', '081200000001', 'website')").await;
+    run("insert into orders (channel, order_no, customer_id, total, ordered_at, status, cancelled, auto) select 'website', v.no, c.id, 79000, now() - v.ago, v.st, v.st = 'unpaid', true
+        from customers c, (values ('WEB-LAMA22', interval '9 days', 'completed'), ('WEB-EN9ZCE', interval '23 hours', 'unpaid'), ('WEB-CAP5MU', interval '22 hours', 'unpaid')) v(no, ago, st)").await;
+    run("insert into order_items (order_id, name, qty) select id, 'Clorismen Brightening Serum', 1 from orders").await;
+    let bill = |code: &str, url: Option<&str>| json!({"code": code, "total": 89000, "url": url, "until": url.map(|_| 1_800_000_000), "items": [{"name": "Clorismen Brightening Serum", "link": "https://clorismen.test/produk/serum"}]});
+    db.lock().unwrap()["bills"] = json!([bill("WEB-EN9ZCE", Some("https://bayar.test/s1"))]);
+    assert_eq!(crm::erp::payments(&u.st).await.unwrap(), 1);
+    assert_eq!(calls(), [json!("GET /api/crm/payments?codes=WEB-CAP5MU,WEB-EN9ZCE")]);
+    let rows = sent().await;
+    assert_eq!((rows.len(), rows[0]["pesanan"].as_array().unwrap().len(), &rows[0]["pesanan"][0]["status"]), (1, 1, &json!("sudah diterima")), "yang belum dibayar tidak dianggap miliknya");
+    let t = &rows[0]["tagihan"];
+    assert_eq!((&t[0]["nomor"], &t[0]["bayar"], &t[0]["total"], &t[0]["produk"]), (&json!("WEB-CAP5MU"), &json!(null), &json!(79000), &json!([{"nama": "Clorismen Brightening Serum", "link": null}])), "belum dikenal ERP: tanpa link");
+    assert_eq!((&t[1]["nomor"], &t[1]["bayar"], &t[1]["sampai"], &t[1]["total"]), (&json!("WEB-EN9ZCE"), &json!("https://bayar.test/s1"), &json!(1_800_000_000), &json!(89000)));
+    assert_eq!(t[1]["produk"][0]["link"], "https://clorismen.test/produk/serum");
+
+    // Sama: tidak ada yang ditulis maupun dikirim. Bayar ulang: link baru langsung dikirim.
+    assert_eq!(crm::erp::payments(&u.st).await.unwrap(), 0);
+    assert!(sent().await.is_empty());
+    db.lock().unwrap()["bills"] = json!([bill("WEB-EN9ZCE", Some("https://bayar.test/s2"))]);
+    assert_eq!(crm::erp::payments(&u.st).await.unwrap(), 1);
+    assert_eq!(sent().await[0]["tagihan"][1]["bayar"], "https://bayar.test/s2");
+
+    // ERP terganggu: link yang sudah ada tetap tersimpan.
+    db.lock().unwrap()["down"] = json!(true);
+    assert!(crm::erp::payments(&u.st).await.is_err());
+    assert_eq!(u.count("select count(*) from orders where payment->>'url' = 'https://bayar.test/s2'").await, 1);
+
+    // Salah satunya dibayar: tidak ada lagi yang ditagih, karena ia jadi membeli.
+    run("update orders set status = 'paid', cancelled = false where order_no = 'WEB-CAP5MU'").await;
+    assert_eq!(sent().await[0]["tagihan"], json!([]));
 }
 
 #[sqlx::test]
